@@ -1,5 +1,9 @@
 package global.app.globalintelligence.ui.screens.profile
 
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import global.app.globalintelligence.R
@@ -9,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,10 +27,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,7 +47,10 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -59,10 +71,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.ui.theme.AppDimens
 import global.app.globalintelligence.ui.theme.gradient
+import kotlinx.coroutines.delay
 import okhttp3.internal.userAgent
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 
@@ -74,109 +93,375 @@ enum class ProfileTabs(val title: String) {
 @Composable
 fun ProfileScreen(
     isSettings: Boolean,
-    onSettingClicked: () -> Unit
+    onSettingClicked: () -> Unit,
+    onLogoutClicked: () -> Unit,
+    viewModel: ProfileLoginRegistrationViewModel = viewModel(factory = AppViewModelProvider.Factory)
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val userUiState by viewModel.userUiState.collectAsStateWithLifecycle()
+    val basicInfo = userUiState.info
+    val contact = userUiState.contact
+    val preference = userUiState.preference
 
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-    ) {
-        ProfileImageAndSetting(
-            image = "",
-            text = "",
-            onImageClicked = {},
-            onLogoutClicked = {},
-            onSettingClicked = onSettingClicked,
-            isSettings = isSettings
+    var deleteAccount by rememberSaveable { mutableStateOf(false) }
+
+    val selectedImageUri by viewModel.selectedImageUri.collectAsStateWithLifecycle()
+
+    val selectedImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        viewModel.onImageSelected(uri)
+    }
+
+    val dateJoined = formatTimestamp(basicInfo.dateJoined)
+    LaunchedEffect(Unit) {
+        viewModel.getUserProfile()
+    }
+
+    LaunchedEffect(uiState.updatePasswordErrorMessage) {
+        uiState.updatePasswordErrorMessage?.let { error ->
+            Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    if (deleteAccount) {
+        GlobalAlert(
+            content = {
+                Text(
+                    text = stringResource(R.string.wantToDeleteAcc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.DarkGray
+                )
+            },
+            title = stringResource(R.string.deleteAccount),
+            onDismissClicked = { deleteAccount = !deleteAccount },
+            onConfirmClicked = {
+                viewModel.deleteAccount(onDeleteSuccess = onLogoutClicked)
+            },
+            confirmButtonText = stringResource(R.string.confirm),
+            isLoading = false
         )
-        if (isSettings) {
-            Spacer(Modifier.height(40.dp))
-            ProfileBasicInfo(
-                fullName = "Alex Thompson",
-                onFullNameChanged = {},
-                userName = "@alexThompson",
-                onUsernameChanged = {},
-                bio = "Tech enthusiast | News junkie | Sharing stories that matter",
-                onBioChanged = {}
-            )
-            Spacer(Modifier.height(20.dp))
-            ProfileContactInfo(
-                email = "alexthompson@gmail.com",
-                onEmailChanged = {},
-                location = "San Francisco, CA",
-                onLocationChanged = {},
-                website = "alexthompson.com",
-                onWebsiteChanged = {}
-            )
-            Spacer(Modifier.height(20.dp))
-            ProfileSecurity(
-                currentPassword = "",
-                onCurrentPassword = {},
-                newPassword = "",
-                onNewPassword = {},
-                confirmPassword = "",
-                onConfirmPassword = {},
-                onUpdatePassword = {}
-            )
-            Spacer(Modifier.height(20.dp))
-            ProfilePrivacy()
-            Spacer(Modifier.height(20.dp))
-            ProfileDangerZone()
-            Spacer(Modifier.height(20.dp))
-        } else {
-            ProfileNameAndInfo(
-                userName = "Alex Thompson",
-                userGmail = "@alexthompson",
-                userBio = "Tech enthusiast | News junkie | Sharing stories that matter",
-                dateJoined = "Joined January 2024",
-                userLocation = "San Franciso, CA",
-                numberPost = 87,
-                numberOfFollowers = 1245,
-                numberOfFollowing = 432
-            )
-            Spacer(Modifier.height(AppDimens.paddingMedium))
-            HorizontalDivider(
-                color = Color.Black.copy(0.1f),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(AppDimens.paddingSmall))
-            SecondaryTabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = Color.White,
-                indicator = {
-                    TabRowDefaults.SecondaryIndicator(
-                        modifier = Modifier.tabIndicatorOffset(selectedTabIndex = selectedTab),
-                        color = Color.Blue
-                    )
-                }
-            ) {
-                ProfileTabs.entries.forEachIndexed { index, tabs ->
-                    Tab(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        text = {
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                isRefreshing = true
+                viewModel.getUserProfile(forceRefresh = true)
+                isRefreshing = false
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (userUiState.isLoading && !isRefreshing) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                ) {
+                    if (isSettings) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppDimens.paddingMedium, vertical = AppDimens.paddingSmall),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = onSettingClicked
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.back),
+                                    contentDescription = stringResource(R.string.back),
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(AppDimens.iconMedium)
+                                )
+                            }
+                            Spacer(Modifier.width(AppDimens.paddingSmall))
                             Text(
-                                text = tabs.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (selectedTab == index) FontWeight.ExtraBold else FontWeight.Medium,
-                                color = if (selectedTab == index) Color.Blue else Color.Gray
+                                text = stringResource(R.string.editPro),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.Black,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
                             )
+                            Spacer(Modifier.weight(1f))
+                            Button(
+                                onClick = {
+                                    viewModel.onProfileDetailsSaved(
+                                        onSuccess = onSettingClicked
+                                    )
+                                },
+                                enabled = userUiState.isProfileChanged,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.Blue),
+                                shape = MaterialTheme.shapes.medium,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.height(40.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (userUiState.isProfileSaving) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = Color.White,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            painter = painterResource(R.drawable.save),
+                                            contentDescription = stringResource(R.string.save),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(AppDimens.paddingSmall))
+                                    Text(
+                                        text = stringResource(R.string.save),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
+                    }
+                    ProfileImageAndSetting(
+                        image = selectedImageUri?.toString() ?: basicInfo.profileImageUri,
+                        onImageClicked = { selectedImageLauncher.launch("image/*")},
+                        onLogoutClicked = {
+                            viewModel.logOut(onLogoutComplete = { onLogoutClicked() })
+                        },
+                        onSettingClicked = onSettingClicked,
+                        isSettings = isSettings
                     )
+                    if (isSettings) {
+                        Spacer(Modifier.height(40.dp))
+                        ProfileBasicInfo(
+                            fullName = basicInfo.fullName,
+                            onFullNameChanged = { viewModel.onBasicFullNameChanged(it) },
+                            userName = basicInfo.username,
+                            onUsernameChanged = { viewModel.onUsernameChanged(it) },
+                            bio = basicInfo.bio,
+                            onBioChanged = { viewModel.onBioChanged(it) }
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        ProfileContactInfo(
+                            email = contact.email,
+                            onEmailChanged = {},
+                            location = contact.location,
+                            onLocationChanged = { viewModel.onLocationChanged(it) },
+                            website = contact.website,
+                            onWebsiteChanged = { viewModel.onWebsiteChanged(it) }
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        ProfileSecurity(
+                            currentPassword = uiState.currentPassword,
+                            onCurrentPassword = { viewModel.onCurrentPasswordChanged(it) },
+                            newPassword = uiState.newPassword,
+                            onNewPassword = { viewModel.onNewPasswordChanged(it) },
+                            confirmPassword = uiState.confirmNewPassword,
+                            onConfirmPassword = { viewModel.onConfirmNewPasswordChanged(it) },
+                            onUpdatePassword = {
+                                viewModel.updatePassword(onPasswordChanged = {
+                                    onSettingClicked()
+                                })
+                            },
+                            isError = uiState.updatePasswordErrorMessage != null,
+                            isLoading = uiState.isPasswordChanging
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        ProfilePrivacy(
+                            privateAccount = preference.isPrivateAccount,
+                            onPrivateAccountChanged = { viewModel.onPrivateAccountChanged(it) },
+                            showActivity = preference.showActivityStatus,
+                            onShowActivityChanged = { viewModel.onShowActivityChanged(it) },
+                            pushNotication = preference.allowNotification,
+                            onPushNotificationChanged = { viewModel.onPushNotificationChanged(it) }
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        ProfileDangerZone(onDeleteAccount = { deleteAccount = !deleteAccount })
+                        Spacer(Modifier.height(20.dp))
+                    } else {
+                        ProfileNameAndInfo(
+                            userName = basicInfo.fullName.capitalizeWords(),
+                            username = basicInfo.username,
+                            userBio = basicInfo.bio,
+                            dateJoined = dateJoined,
+                            userLocation = contact.location,
+                            userWebsite = contact.website,
+                            numberPost = userUiState.stats.postsCount,
+                            numberOfFollowers = userUiState.stats.followersCount,
+                            numberOfFollowing = userUiState.stats.followingCount
+                        )
+                        Spacer(Modifier.height(AppDimens.paddingMedium))
+                        HorizontalDivider(
+                            color = Color.Black.copy(0.1f),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(AppDimens.paddingSmall))
+                        SecondaryTabRow(
+                            selectedTabIndex = selectedTab,
+                            containerColor = Color.White,
+                            indicator = {
+                                TabRowDefaults.SecondaryIndicator(
+                                    modifier = Modifier.tabIndicatorOffset(selectedTabIndex = selectedTab),
+                                    color = Color.Blue
+                                )
+                            }
+                        ) {
+                            ProfileTabs.entries.forEachIndexed { index, tabs ->
+                                Tab(
+                                    selected = selectedTab == index,
+                                    onClick = { selectedTab = index },
+                                    text = {
+                                        Text(
+                                            text = tabs.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (selectedTab == index) FontWeight.ExtraBold else FontWeight.Medium,
+                                            color = if (selectedTab == index) Color.Blue else Color.Gray
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GlobalAlert(
+    modifier: Modifier = Modifier,
+    content: @Composable (() -> Unit),
+    title: String,
+    onDismissClicked: () -> Unit,
+    onConfirmClicked: () -> Unit,
+    confirmButtonText: String,
+    dismissButtonText: String? = null,
+    isLoading: Boolean = false,
+    timerDuration: Int = 10
+) {
+    var secondsLeft by remember { mutableIntStateOf(timerDuration) }
+
+    LaunchedEffect(Unit) {
+        while (secondsLeft > 0) {
+            delay(1000L)
+            secondsLeft -= 1
+        }
+    }
+
+    BasicAlertDialog(
+        onDismissRequest = onDismissClicked,
+        modifier = modifier
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = AppDimens.paddingLarge),
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(AppDimens.paddingMedium),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    IconButton(
+                        onClick = onDismissClicked
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.back),
+                            contentDescription = stringResource(R.string.back),
+                            tint = Color.Black,
+                            modifier = Modifier.size(AppDimens.iconMedium).padding(end = 8.dp)
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.Black,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Spacer(Modifier.padding(AppDimens.paddingLarge))
+                Box(modifier = Modifier.padding(horizontal = AppDimens.paddingSmall)) {
+                    content()
+                }
+                Spacer(Modifier.padding(AppDimens.paddingLarge))
+
+                Button(
+                    onClick = onConfirmClicked,
+                    enabled = !isLoading && secondsLeft == 0,
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.buttonColors(containerColor = if (secondsLeft == 0)  Color.Blue else Color.Gray),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = AppDimens.paddingMedium)
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    val buttonLabel = if (secondsLeft > 0) {
+                        "$confirmButtonText ($secondsLeft)"
+                    } else {
+                        confirmButtonText
+                    }
+                    Text(
+                        text = buttonLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White
+                    )
+                }
+
+                dismissButtonText?.let {
+                    TextButton(onClick = onDismissClicked) {
+                        Text(text = it, color = Color.Gray)
+                    }
+                }
+                Spacer(Modifier.padding(AppDimens.paddingMedium))
+            }
+        }
+    }
+}
+
+/**
+ * Converts "john doe" to "John Joe"
+ */
+fun String.capitalizeWords(): String {
+    return split(" ").joinToString(" ") { word ->
+        word.lowercase().replaceFirstChar {
+            if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
+        }
+    }
+}
+
+private fun formatTimestamp(timestamp: Long): String {
+    if (timestamp == 0L) return "joined recently"
+
+    val formatter = DateTimeFormatter.ofPattern("MMM dd, yyyy", Locale.getDefault())
+        .withZone(ZoneId.systemDefault())
+
+    return formatter.format(Instant.ofEpochMilli(timestamp))
+}
+
 @Composable
 private fun ProfileNameAndInfo(
     userName: String,
-    userGmail: String,
+    username: String,
     userBio: String,
     dateJoined: String,
     userLocation: String,
+    userWebsite: String,
     numberPost: Int,
     numberOfFollowers: Int,
     numberOfFollowing: Int
@@ -192,7 +477,7 @@ private fun ProfileNameAndInfo(
             fontWeight = FontWeight.ExtraBold
         )
         Text(
-            text = userGmail,
+            text = "@$username",
             style = MaterialTheme.typography.labelMedium,
             color = Color.Blue,
             fontWeight = FontWeight.Medium,
@@ -205,15 +490,24 @@ private fun ProfileNameAndInfo(
             lineHeight = 20.sp,
             modifier = Modifier.padding(vertical = AppDimens.paddingSmall)
         )
+        Spacer(Modifier.height(AppDimens.paddingMedium))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingMedium)
         ) {
-            ProfileMetaItem(R.drawable.calendar, dateJoined)
-            ProfileMetaItem(R.drawable.location, userLocation)
+            ProfileMetaItem(R.drawable.calendar, dateJoined, color = Color.Gray)
+            ProfileMetaItem(R.drawable.location, userLocation, color = Color.Gray)
         }
-        Spacer(Modifier.height(AppDimens.paddingLarge))
+        Spacer(Modifier.height(AppDimens.paddingMedium))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingMedium)
+        ) {
+            ProfileMetaItem(R.drawable.link, userWebsite, color = Color.Blue)
+        }
+        Spacer(Modifier.height(AppDimens.paddingMedium))
         Row(
             horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingLarge),
             modifier = Modifier.fillMaxWidth()
@@ -222,6 +516,7 @@ private fun ProfileNameAndInfo(
             ProfileStatColumn(formatNumber(numberOfFollowers), stringResource(R.string.followers))
             ProfileStatColumn(formatNumber(numberOfFollowing), stringResource(R.string.followering))
         }
+        Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -229,7 +524,7 @@ private fun ProfileNameAndInfo(
  * Helper for keep the Metadata (Icon + Text) clean
  */
 @Composable
-private fun ProfileMetaItem(icon: Int, label: String) {
+private fun ProfileMetaItem(icon: Int, label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             painter = painterResource(icon),
@@ -241,7 +536,7 @@ private fun ProfileMetaItem(icon: Int, label: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = Color.Gray
+            color = color
         )
     }
 }
@@ -277,7 +572,6 @@ private fun formatNumber(number: Int): String {
 @Composable
 private fun ProfileImageAndSetting(
     image: String?,
-    text: String,
     onSettingClicked: () -> Unit,
     onImageClicked: () -> Unit,
     onLogoutClicked: () -> Unit,
@@ -305,17 +599,10 @@ private fun ProfileImageAndSetting(
                 shadowElevation = 8.dp,
                 onClick = if (isSettings) onImageClicked else ({})
             ) {
-//            AsyncImage(
-//                model = image,
-//                contentDescription = text,
-//                placeholder = painterResource(R.drawable.loading_img),
-//                contentScale = ContentScale.Crop,
-//                error = painterResource(R.drawable.ic_connection_error),
-//                modifier = Modifier.fillMaxSize()
-//            )
-                Image(
-                    painter = painterResource(R.drawable.manz),
+                AsyncImage(
+                    model = image,
                     contentDescription = null,
+                    placeholder = painterResource(R.drawable.handshake),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -391,7 +678,9 @@ private fun ProfileSecurity(
     onNewPassword: (String) -> Unit,
     confirmPassword: String,
     onConfirmPassword: (String) -> Unit,
-    onUpdatePassword: () -> Unit
+    onUpdatePassword: () -> Unit,
+    isError: Boolean,
+    isLoading: Boolean
 ) {
     var isSecurity by remember { mutableStateOf(false) }
     Card(
@@ -456,32 +745,46 @@ private fun ProfileSecurity(
                     GlobalTextField(
                         value = currentPassword,
                         onValueChange = onCurrentPassword,
-                        label = stringResource(R.string.currentPass)
+                        label = stringResource(R.string.currentPass),
+                        isError = isError
                     )
                     Spacer(Modifier.height(AppDimens.dp_10))
                     GlobalTextField(
                         value = newPassword,
                         onValueChange = onNewPassword,
-                        label = stringResource(R.string.newPass)
+                        label = stringResource(R.string.newPass),
+                        isError = isError
                     )
                     Spacer(Modifier.height(AppDimens.dp_10))
                     GlobalTextField(
                         value = confirmPassword,
                         onValueChange = onConfirmPassword,
-                        label = stringResource(R.string.confirmPassword)
+                        label = stringResource(R.string.confirmPassword),
+                        isError = isError
                     )
                     Spacer(Modifier.height(AppDimens.dp_10))
                     Button(
                         onClick = onUpdatePassword,
                         colors = ButtonDefaults.buttonColors(containerColor = Color.Blue),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = currentPassword.isNotBlank() && newPassword.isNotBlank() && confirmPassword.isNotBlank() && !isLoading
                     ) {
-                        Text(
-                            text = stringResource(R.string.updatePass),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                            textAlign = TextAlign.Center
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(20.dp).padding(end = 5.dp)
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.updatePass),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
@@ -490,7 +793,14 @@ private fun ProfileSecurity(
 }
 
 @Composable
-private fun ProfilePrivacy() {
+private fun ProfilePrivacy(
+    privateAccount: Boolean,
+    onPrivateAccountChanged: (Boolean) -> Unit,
+    showActivity: Boolean,
+    onShowActivityChanged: (Boolean) -> Unit,
+    pushNotication: Boolean,
+    onPushNotificationChanged: (Boolean) -> Unit
+) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(AppDimens.cardElevation),
@@ -525,22 +835,22 @@ private fun ProfilePrivacy() {
             ProfilePrivacyAndSwitch(
                 text = stringResource(R.string.privateAccount),
                 text1 = stringResource(R.string.onlyFollowers),
-                checked = false,
-                onCheckedChange = {}
+                checked = privateAccount,
+                onCheckedChange = onPrivateAccountChanged
             )
             Spacer(Modifier.height(AppDimens.paddingMedium))
             ProfilePrivacyAndSwitch(
                 text = stringResource(R.string.showAct),
                 text1 = stringResource(R.string.letOthers),
-                checked = true,
-                onCheckedChange = {}
+                checked = showActivity,
+                onCheckedChange = onShowActivityChanged
             )
             Spacer(Modifier.height(AppDimens.paddingMedium))
             ProfilePrivacyAndSwitch(
                 text = stringResource(R.string.pushNot),
                 text1 = stringResource(R.string.receiveNot),
-                checked = true,
-                onCheckedChange = {}
+                checked = pushNotication,
+                onCheckedChange = onPushNotificationChanged
             )
         }
 
@@ -548,7 +858,9 @@ private fun ProfilePrivacy() {
 }
 
 @Composable
-private fun ProfileDangerZone() {
+private fun ProfileDangerZone(
+    onDeleteAccount: () -> Unit
+) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(AppDimens.cardElevation),
@@ -569,25 +881,8 @@ private fun ProfileDangerZone() {
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(AppDimens.paddingLarge))
-            OutlinedButton(
-                onClick = {},
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.White,
-                ),
-                shape = MaterialTheme.shapes.small,
-                border = BorderStroke(2.dp, color = Color.Red),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = stringResource(R.string.deactivateAccount),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.Red,
-                    textAlign = TextAlign.Center
-                )
-            }
-            Spacer(Modifier.height(AppDimens.paddingLarge))
             Button(
-                onClick = {},
+                onClick = onDeleteAccount,
                 colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.small
@@ -759,7 +1054,8 @@ private fun ProfileContactInfo(
             GlobalTextField(
                 value = email,
                 onValueChange = onEmailChanged,
-                label = email
+                label = email,
+                readOnly = true
             )
             Spacer(Modifier.height(AppDimens.paddingMedium))
             Row(

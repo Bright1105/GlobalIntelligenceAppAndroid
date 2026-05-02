@@ -1,4 +1,5 @@
 package global.app.globalintelligence.ui.screens.profile
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -25,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,10 +38,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -51,11 +57,18 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialException
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.ui.theme.AppDimens
 import global.app.globalintelligence.ui.theme.gradient
+import kotlinx.coroutines.launch
 
 
 @Composable
@@ -63,7 +76,7 @@ fun RegistrationLoginScreen(
     viewModel: ProfileLoginRegistrationViewModel = viewModel(factory = AppViewModelProvider.Factory),
     navigateToHome: () -> Unit
 ) {
-    val signIn = viewModel.signIn.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -74,18 +87,20 @@ fun RegistrationLoginScreen(
         Spacer(Modifier.height(AppDimens.paddingMedium))
         Surface(
             color = Color.White,
-            shape = MaterialTheme.shapes.medium
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.size(80.dp),
+            shadowElevation = AppDimens.cardElevation
         ) {
             Image(
-                painter = painterResource(id = R.drawable.global),
+                painter = painterResource(id = R.drawable.globalnetwork),
                 contentDescription = stringResource(R.string.global),
-                modifier = Modifier.padding(AppDimens.paddingMedium)
-                    .align(Alignment.CenterHorizontally).size(AppDimens.iconMedium)
+                modifier = Modifier.padding(AppDimens.paddingSmall)
+                    .fillMaxSize()
             )
         }
         Spacer(modifier = Modifier.height(AppDimens.paddingLarge))
         Text(
-            text = if (signIn.value) stringResource(R.string.globalIn) else stringResource(R.string.joinGlobal),
+            text = if (uiState.isSignInMode) stringResource(R.string.globalIn) else stringResource(R.string.joinGlobal),
             style = MaterialTheme.typography.titleLarge,
             color = Color.White,
             fontWeight = FontWeight.ExtraBold,
@@ -93,18 +108,20 @@ fun RegistrationLoginScreen(
             modifier = Modifier.fillMaxWidth()
         )
         Text(
-            text = if (signIn.value) stringResource(R.string.startInf) else stringResource(R.string.createAccountS),
+            text = if (uiState.isSignInMode) stringResource(R.string.startInf) else stringResource(R.string.createAccountS),
             style = MaterialTheme.typography.titleSmall,
             color = Color.White
         )
         Spacer(modifier = Modifier.height(AppDimens.paddingLarge))
         GlobalCardTextField(
             viewModel = viewModel,
-            signIn = signIn.value,
+            signIn = uiState.isSignInMode,
             navigateToHome = navigateToHome
         )
     }
 }
+
+val WEB_CLIENT_ID = "929089334231-3m0d9s99c9h4t31vebhph6oqe5r1ohhu.apps.googleusercontent.com"
 
 @Composable
 private fun GlobalCardTextField(
@@ -113,26 +130,22 @@ private fun GlobalCardTextField(
     navigateToHome: () -> Unit
 ) {
 
-    val fullName = viewModel.fullName.collectAsStateWithLifecycle()
-    val emailAddress = viewModel.emailAddress.collectAsStateWithLifecycle()
-    val password = viewModel.password.collectAsStateWithLifecycle()
-    val confirmPassword = viewModel.confirmPassword.collectAsStateWithLifecycle()
-    val agreeTerms = viewModel.agreeTerms.collectAsStateWithLifecycle()
-
-    val enableButton = when {
-        signIn -> {
-            emailAddress.value.isNotBlank() && password.value.isNotBlank()
-        }
-
-        else -> {
-            fullName.value.isNotBlank() && emailAddress.value.isNotBlank() && password.value.isNotBlank() && confirmPassword.value.isNotBlank() && agreeTerms.value
-        }
-    }
-
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
 
     val spacer = Spacer(Modifier.height(AppDimens.dp_10))
+
+    val scope = rememberCoroutineScope()
+    val credentialManager = CredentialManager.create(context)
+
+    LaunchedEffect(uiState.signErrorMessage) {
+        uiState.signErrorMessage?.let { error ->
+            Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+        }
+    }
+
+
     Card(
         elevation = CardDefaults.cardElevation(AppDimens.cardElevation),
         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -153,79 +166,92 @@ private fun GlobalCardTextField(
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(AppDimens.paddingMedium))
-            if (!signIn) {
+            if (uiState.emailError != null) {
                 Text(
-                    text = stringResource(R.string.fullName),
+                    text = uiState.emailError!!,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.Red,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.email),
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.Black,
                     textAlign = TextAlign.Start,
                     modifier = Modifier.fillMaxWidth()
                 )
-                spacer
-                GlobalTextField(
-                    value = fullName.value,
-                    onValueChange = { name ->
-                        viewModel.onFullNameChanged(name)
-                    },
-                    label = stringResource(R.string.john),
-                    modifier = Modifier.align(Alignment.Start).fillMaxWidth()
-                )
-                Spacer(Modifier.height(AppDimens.paddingMedium))
             }
-            Text(
-                text = stringResource(R.string.email),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.Black,
-                textAlign = TextAlign.Start,
-                modifier = Modifier.fillMaxWidth()
-            )
             spacer
             GlobalTextField(
-                value = emailAddress.value,
+                value = uiState.email,
                 onValueChange = {
                     viewModel.onEmailAddressChanged(it)
                 },
                 label = stringResource(R.string.youexample),
-                modifier = Modifier.align(Alignment.Start).fillMaxWidth()
+                modifier = Modifier.align(Alignment.Start).fillMaxWidth(),
+                isError = uiState.emailError != null
             )
             Spacer(Modifier.height(AppDimens.paddingMedium))
-            Text(
-                text = stringResource(R.string.password),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.Black,
-                textAlign = TextAlign.Start,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (uiState.passwordError != null) {
+                Text(
+                    text = uiState.passwordError!!,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.Red,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.password),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.Black,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             spacer
             GlobalTextField(
-                value = password.value,
+                value = uiState.password,
                 onValueChange = {
                     viewModel.onPasswordChanged(it)
                 },
                 label = if (signIn) stringResource(R.string.enterPass) else stringResource(R.string.createPassword),
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.align(Alignment.Start).fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                isError = uiState.passwordError != null
             )
             if (!signIn) {
                 Spacer(Modifier.height(AppDimens.paddingMedium))
-                Text(
-                    text = stringResource(R.string.confirmPassword),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.Black,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (uiState.confirmPasswordError != null) {
+                    Text(
+                        text = uiState.confirmPasswordError!!,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.Red,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.confirmPassword),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.Black,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 spacer
                 GlobalTextField(
-                    value = confirmPassword.value,
+                    value = uiState.confirmPassword,
                     onValueChange = {
                         viewModel.onConfirmPasswordChanged(it)
                     },
                     label = stringResource(R.string.confirmYPassword),
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, keyboardType = KeyboardType.Password),
-                    modifier = Modifier.align(Alignment.Start).fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    modifier = Modifier.align(Alignment.Start).fillMaxWidth(),
+                    isError = uiState.confirmPasswordError != null
                 )
                 Spacer(Modifier.height(AppDimens.paddingSmall))
                 Row(
@@ -234,7 +260,7 @@ private fun GlobalCardTextField(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Checkbox(
-                        checked = agreeTerms.value,
+                        checked = uiState.agreeTerms,
                         onCheckedChange = {
                             viewModel.onAgreeTermsChanged(it)
                         },
@@ -247,29 +273,11 @@ private fun GlobalCardTextField(
                     )
                 }
             }
-
-            Spacer(Modifier.height(AppDimens.paddingMedium))
-
-            Button(
-                onClick = {},
-                modifier = Modifier.fillMaxWidth().padding(AppDimens.dp_25),
-                shape = MaterialTheme.shapes.small,
-                colors = ButtonDefaults.textButtonColors(containerColor = Color.Blue, disabledContainerColor = Color.Gray),
-                enabled = enableButton
-            ) {
-                Text(
-                    text = if (signIn) stringResource(R.string.signIn) else stringResource(R.string.createAc),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
             if (signIn) {
                 TextButton(
                     onClick = {
-                        Toast.makeText(context, "navigate to home screen", Toast.LENGTH_SHORT).show()
-                        navigateToHome()
+                        Toast.makeText(context, "navigate to home screen", Toast.LENGTH_SHORT)
+                            .show()
                     },
                     modifier = Modifier.fillMaxWidth().align(Alignment.End),
                 ) {
@@ -283,120 +291,163 @@ private fun GlobalCardTextField(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+            }
 
-                Spacer(Modifier.height(AppDimens.paddingSmall))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    HorizontalDivider(
-                        color = Color.Black.copy(0.3f),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = stringResource(R.string.orContinue),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.Black,
-                        modifier = Modifier.padding(horizontal = AppDimens.paddingSmall)
-                    )
-                    HorizontalDivider(
-                        color = Color.Black.copy(0.3f),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(Modifier.height(AppDimens.paddingMedium))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingMedium),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        onClick = {},
-                        modifier = Modifier.weight(1f),
-                        shape = MaterialTheme.shapes.small,
-                        border = BorderStroke(AppDimens.borderThin, Color.Black),
-                        colors = ButtonDefaults.textButtonColors(containerColor = Color.White)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.google),
-                                contentDescription = stringResource(R.string.google),
-                                modifier = Modifier.size(AppDimens.iconMedium)
-                            )
-                            Spacer(Modifier.width(AppDimens.paddingSmall))
-                            Text(
-                                text = stringResource(R.string.google),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.Black,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-
+            Button(
+                onClick = { viewModel.onAuthenticate(
+                    navigateToHome = navigateToHome
+                )},
+                modifier = Modifier.fillMaxWidth().padding(horizontal = AppDimens.dp_25, vertical = AppDimens.paddingMedium),
+                shape = MaterialTheme.shapes.small,
+                colors = ButtonDefaults.textButtonColors(containerColor = Color.Blue, disabledContainerColor = Color.Gray),
+                enabled = viewModel.isFormValid() && !uiState.signLoading
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (uiState.signLoading) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
                     }
-
-                    OutlinedButton(
-                        onClick = {},
-                        modifier = Modifier.weight(1f),
-                        shape = MaterialTheme.shapes.small,
-                        border = BorderStroke(AppDimens.borderThin, Color.Black),
-                        colors = ButtonDefaults.textButtonColors(containerColor = Color.White)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.facebook),
-                                contentDescription = stringResource(R.string.facebook),
-                                modifier = Modifier.size(AppDimens.iconMedium)
-                            )
-                            Spacer(Modifier.width(AppDimens.paddingSmall))
-                            Text(
-                                text = stringResource(R.string.facebook),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.Black,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(AppDimens.paddingMedium))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
                     Text(
-                        text = stringResource(R.string.dontHaveAcc),
+                        text = if (signIn) stringResource(R.string.signIn) else stringResource(R.string.createAc),
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color.Black,
-                        fontWeight = FontWeight.Bold
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
                     )
-                    TextButton(
-                        onClick = {
-                            viewModel.onSignInClicked(false)
-                        },
+                }
+            }
+            Spacer(Modifier.height(AppDimens.paddingMedium))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                HorizontalDivider(
+                    color = Color.Black.copy(0.3f),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = if (signIn) stringResource(R.string.orContinue) else stringResource(R.string.orSign),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.Black,
+                    modifier = Modifier.padding(horizontal = AppDimens.paddingSmall)
+                )
+                HorizontalDivider(
+                    color = Color.Black.copy(0.3f),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(AppDimens.paddingMedium))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingMedium),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val googleOption = GetGoogleIdOption.Builder()
+                            .setFilterByAuthorizedAccounts(uiState.isSignInMode)
+                            .setAutoSelectEnabled(true)
+                            .setServerClientId(WEB_CLIENT_ID)
+                            .build()
+
+                        val request = GetCredentialRequest.Builder()
+                            .addCredentialOption(googleOption)
+                            .build()
+
+                        scope.launch {
+                            try {
+                                val result = credentialManager.getCredential(
+                                    request = request,
+                                    context = context
+                                )
+                                val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(result.credential.data)
+
+                                viewModel.onGoogleSignInResult(
+                                    idToken = googleIdTokenCredential.idToken,
+                                    navigateToHome = navigateToHome
+                                )
+                            } catch (e: GetCredentialException) {
+                                Log.e("Auth", "Google Sign In Canceled of Failed: ${e.message}")
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "An error occurred", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(AppDimens.borderThin, Color.Black),
+                    colors = ButtonDefaults.textButtonColors(containerColor = Color.White)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Image(
+                            painter = painterResource(R.drawable.google),
+                            contentDescription = stringResource(R.string.google),
+                            modifier = Modifier.size(AppDimens.iconMedium)
+                        )
+                        Spacer(Modifier.width(AppDimens.paddingSmall))
                         Text(
-                            text = stringResource(R.string.signUp),
+                            text = stringResource(R.string.google),
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.Blue,
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (uiState.googleSignLoading) {
+                            Spacer(Modifier.width(AppDimens.paddingSmall))
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Blue, strokeWidth = 2.dp)
+                        }
+                    }
+
+                }
+
+                OutlinedButton(
+                    onClick = {},
+                    modifier = Modifier.weight(1f),
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(AppDimens.borderThin, Color.Black),
+                    colors = ButtonDefaults.textButtonColors(containerColor = Color.White)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.facebook),
+                            contentDescription = stringResource(R.string.facebook),
+                            modifier = Modifier.size(AppDimens.iconMedium)
+                        )
+                        Spacer(Modifier.width(AppDimens.paddingSmall))
+                        Text(
+                            text = stringResource(R.string.facebook),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.Black,
                             fontWeight = FontWeight.Bold,
                         )
                     }
                 }
             }
-
-            if (!signIn) {
+            Spacer(Modifier.height(AppDimens.paddingMedium))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (signIn) stringResource(R.string.dontHaveAcc) else stringResource(R.string.haveAnAcc),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.Black,
+                    fontWeight = FontWeight.Bold
+                )
                 TextButton(
                     onClick = {
-                        viewModel.onSignInClicked(true)
+                        viewModel.onToggleMode()
                     },
                 ) {
                     Text(
-                        text = stringResource(R.string.signIn),
+                        text = if (signIn) stringResource(R.string.signUp) else stringResource(R.string.signIn),
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.Blue,
                         fontWeight = FontWeight.Bold,
@@ -419,7 +470,9 @@ fun GlobalTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     singleLine: Boolean = true,
-    maxLines: Int = 1
+    maxLines: Int = 1,
+    isError: Boolean = false,
+    readOnly: Boolean = false
 ) {
     OutlinedTextField(
         modifier = modifier
@@ -427,6 +480,7 @@ fun GlobalTextField(
         maxLines = maxLines,
         value = value,
         onValueChange = onValueChange,
+        readOnly = readOnly,
         placeholder = {
             Text(
                 text = label,
@@ -436,7 +490,15 @@ fun GlobalTextField(
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         shape = MaterialTheme.shapes.medium,
-        colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White, focusedBorderColor = Color.Blue, unfocusedBorderColor = Color.Black),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = Color.White,
+            unfocusedContainerColor = Color.White,
+            focusedBorderColor = Color.Blue,
+            unfocusedBorderColor = Color.Black,
+            errorBorderColor = Color.Red,
+            disabledTextColor = Color.Black
+        ),
+        isError = isError,
         singleLine = singleLine
     )
 }

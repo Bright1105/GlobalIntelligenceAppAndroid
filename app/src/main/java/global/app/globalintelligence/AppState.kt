@@ -19,10 +19,10 @@ class AppState(
         }
     }
 
-    fun navigateAndPopUp(route: Any, popUp: Any) {
+    fun navigateAndPopUp(route: Any) {
         navController.navigate(route) {
             launchSingleTop = true
-            popUpTo(popUp) { inclusive = true }
+            popUpTo(0) { inclusive = true }
         }
     }
 

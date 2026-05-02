@@ -88,6 +88,11 @@ dependencies {
     implementation(libs.firebase.storage)
     implementation(libs.firebase.firestore)
 
+    // credential
+    implementation(libs.google.android.identity)
+    implementation(libs.credentials.auth)
+    implementation(libs.credentials)
+
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

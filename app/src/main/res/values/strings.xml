@@ -62,4 +62,22 @@
     <string name="dangerZone">Danger Zone</string>
     <string name="deactivateAccount">Deactivate Account</string>
     <string name="deleteAccount">Delete Account</string>
+    <string name="contiune">Continue</string>
+    <string name="confirm">Confirm</string>
+    <string name="wantToDeleteAcc">This action is permanent. All your posts, likes, and data will be removed. You cannot undo this.</string>
+    <string name="orSign">Or sign up with</string>
+    <string name="haveAnAcc">Already have an account?</string>
+    <string name="userPostImage">User Post Image</string>
+    <string name="createNewPost">Create New Post</string>
+    <string name="createPost">Create Post</string>
+    <string name="sharePost">Share post</string>
+    <string name="post">Post</string>
+    <string name="selectCategory">Select Category</string>
+    <string name="newCategory">Create new category</string>
+    <string name="whatIsOnM">What\'s on your mind?</string>
+    <string name="shareSomething">Share something interesting...</string>
+    <string name="addImage">Add Image (Optional)</string>
+    <string name="tabToAddImage">Tap to add image</string>
+    <string name="remove">Remove</string>
+    <string name="listOfCategory">List of Category\n</string>
 </resources>

@@ -6,6 +6,7 @@ import global.app.globalintelligence.R
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -245,7 +246,7 @@ private fun StoriesCard(
 }
 
 @Composable
-private fun StoriesTab(
+fun StoriesTab(
     text: String,
     selected: Boolean,
     onClick: () -> Unit
@@ -270,15 +271,16 @@ private fun StoriesTab(
 }
 @Composable
 fun StoriesIcon(
+    modifier: Modifier = Modifier,
     @DrawableRes icon: Int,
     @StringRes description: Int,
     numOf: String,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit = {}
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
-        modifier = modifier
+        modifier = modifier.clickable(onClick = onClick)
     ) {
         Icon(
             painter = painterResource(icon),

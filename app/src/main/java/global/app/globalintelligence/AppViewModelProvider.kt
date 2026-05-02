@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import global.app.globalintelligence.ui.screens.posts.PostViewModel
 import global.app.globalintelligence.ui.screens.profile.ProfileLoginRegistrationViewModel
 import global.app.globalintelligence.ui.screens.stories.StoriesViewModel
 
@@ -16,12 +17,14 @@ object AppViewModelProvider  {
     val Factory = viewModelFactory {
 
         initializer {
-            ProfileLoginRegistrationViewModel()
+            ProfileLoginRegistrationViewModel(accountService = globalApp().container.accountService)
         }
         initializer {
             StoriesViewModel(repository = globalApp().container.repository)
         }
-
+        initializer {
+            PostViewModel(accountService = globalApp().container.accountService)
+        }
     }
 
 }

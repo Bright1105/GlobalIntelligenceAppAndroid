@@ -7,19 +7,22 @@ junitVersion = "1.3.0"
 espressoCore = "3.7.0"
 lifecycleRuntimeKtx = "2.10.0"
 activityCompose = "1.13.0"
-composeBom = "2026.03.01"
-firebaseBom = "34.11.0"
+composeBom = "2026.04.01"
+firebaseBom = "34.12.0"
 
 
-kotlinxSerializationJson = "1.10.0"
-ktorClientAndroid = "3.4.1"
+kotlinxSerializationJson = "1.11.0"
+ktorClientAndroid = "3.4.3"
 lottieCompose = "6.7.1"
-navigation = "2.9.7"
+navigation = "2.9.8"
 viewModel = "2.10.0"
 io = "2.7.0"
 datastore = "1.2.1"
 buildConfig = "6.0.9"
 kotlinx-coroutines = "1.10.2"
+
+credentials = "1.6.0"
+google_indentity = "1.2.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -60,6 +63,11 @@ firebase-firebase-bom = { group = "com.google.firebase", name = "firebase-bom", 
 firebase-storage = { group = "com.google.firebase", name = "firebase-storage" }
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
+
+## google sign in
+google-android-identity = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "google_indentity"}
+credentials-auth = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials"}
+credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials"}
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
