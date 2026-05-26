@@ -80,4 +80,14 @@
     <string name="tabToAddImage">Tap to add image</string>
     <string name="remove">Remove</string>
     <string name="listOfCategory">List of Category\n</string>
+    <string name="alreadyInList">Category already exists</string>
+    <string name="follow">Follow</string>
+    <string name="profile">Profile</string>
+    <string name="likes">Likes</string>
+    <string name="comments">Comments</string>
+    <string name="reposts">Reposts</string>
+    <string name="addComment">Add a commment...</string>
+    <string name="send">Send</string>
+    <string name="no_comments_yet">No comments yet</string>
+    <string name="reply">Reply</string>
 </resources>

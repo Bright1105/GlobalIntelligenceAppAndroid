@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import global.app.globalintelligence.data.repository.Repository
 import global.app.globalintelligence.model.NewsArticle
+import global.app.globalintelligence.service.firebase.AccountService
 import global.app.globalintelligence.service.ktorClient.ApiResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -22,7 +23,7 @@ data class StoriesUiState(
 
 
 class StoriesViewModel(
-    private val repository: Repository
+    private val repository: Repository,
 ) : ViewModel() {
 
     var uiState by mutableStateOf(StoriesUiState())

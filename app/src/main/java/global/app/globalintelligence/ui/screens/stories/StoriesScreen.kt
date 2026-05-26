@@ -24,6 +24,9 @@ import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -81,10 +84,14 @@ fun StoriesScreen(
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val uiState = viewModel.uiState
+    var isInitialLoadDone by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         // Initial load for the first tab
-        viewModel.loadNews(index = selectedTab)
+        if (!isInitialLoadDone) {
+            viewModel.loadNews(index = selectedTab)
+            isInitialLoadDone = true
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -133,11 +140,10 @@ fun StoriesScreen(
             }
 
 
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(AppDimens.dp_250),
-                contentPadding = PaddingValues(AppDimens.paddingMedium),
+            LazyVerticalStaggeredGrid (
+                columns = StaggeredGridCells.Adaptive(AppDimens.dp_250),
                 horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
-                verticalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
+                verticalItemSpacing = AppDimens.paddingSmall,
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(uiState.articles, key = { it.id }) { article ->
@@ -226,7 +232,7 @@ private fun StoriesCard(
                     StoriesIcon(
                         icon = R.drawable.heart,
                         description = R.string.favourite,
-                        numOf = "1123",
+                        numOf = "1123"
                     )
                     StoriesIcon(
                         icon = R.drawable.comment,
@@ -275,7 +281,8 @@ fun StoriesIcon(
     @DrawableRes icon: Int,
     @StringRes description: Int,
     numOf: String,
-    onClick: () -> Unit = {}
+    onClick: () -> Unit = {},
+    color: Color = Color.Black
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -285,7 +292,7 @@ fun StoriesIcon(
         Icon(
             painter = painterResource(icon),
             contentDescription = stringResource(description),
-            tint = Color.Black,
+            tint = color,
             modifier = Modifier.size(AppDimens.iconSmall).padding(end = 4.dp)
         )
         Text(

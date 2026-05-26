@@ -1,6 +1,7 @@
 package global.app.globalintelligence.model
 
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.PropertyName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -34,7 +35,10 @@ data class UserContactInfo(
 @Serializable
 data class UserPreferences(
     val isPrivateAccount: Boolean = false,
+
     val allowNotification: Boolean = true,
+
+
     val showActivityStatus: Boolean = true
 )
 

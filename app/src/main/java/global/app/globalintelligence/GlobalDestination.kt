@@ -6,6 +6,8 @@ import kotlinx.serialization.Serializable
 @Serializable object Stories
 @Serializable object StoriesDetails
 @Serializable object Posts
+@Serializable object PostProfile
+@Serializable object PostDetails
 @Serializable object Profile
 @Serializable object Chat
 @Serializable object About

@@ -12,11 +12,13 @@ data class Post(
     val content: String = "",
     val imageUrl: String? = null,
     val category: String = "",
-    val newCategory: List<String> = emptyList(),
     val timestamp: Long = System.currentTimeMillis(),
     val likesCount: Int = 0,
     val commentsCount: Int = 0,
     val reshareCount: Int = 0,
+
+    val likedBy: List<String> = emptyList(),
+    val resharedBy: List<String> = emptyList(),
     val isReshared: Boolean = false
 )
 
@@ -25,8 +27,18 @@ data class Comment(
     val commentId: String = "",
     val postId: String = "", // Links the comment to a specific post
     val userId: String = "",
+    val parentCommentId: String? = null,
     val userName: String = "",
     val userProfilePic: String? = null,
     val text: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val likedBy: List<String> = emptyList(),
+    val likesCount: Int = 0
+)
+
+@Serializable
+data class NewCategory(
+    val categoryId: String = "",
+    val newCategory: String = "",
+    val author: String = ""
 )

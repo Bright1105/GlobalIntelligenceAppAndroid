@@ -69,6 +69,8 @@ import global.app.globalintelligence.About
 import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.BottomBarDestination
 import global.app.globalintelligence.Chat
+import global.app.globalintelligence.PostDetails
+import global.app.globalintelligence.PostProfile
 import global.app.globalintelligence.Posts
 import global.app.globalintelligence.Profile
 import global.app.globalintelligence.RegistrationLogin
@@ -78,7 +80,10 @@ import global.app.globalintelligence.bottomNavigationItems
 import global.app.globalintelligence.rememberAppState
 import global.app.globalintelligence.ui.screens.about.AboutScreen
 import global.app.globalintelligence.ui.screens.chat.ChatScreen
+import global.app.globalintelligence.ui.screens.posts.PostDetails
+import global.app.globalintelligence.ui.screens.posts.PostProfile
 import global.app.globalintelligence.ui.screens.posts.PostScreen
+import global.app.globalintelligence.ui.screens.posts.PostViewModel
 import global.app.globalintelligence.ui.screens.profile.ProfileScreen
 import global.app.globalintelligence.ui.screens.profile.RegistrationLoginScreen
 import global.app.globalintelligence.ui.screens.stories.StoriesDetailsScreen
@@ -123,6 +128,7 @@ fun GlobalApp() {
     }
 
     val storiesViewModel: StoriesViewModel  = viewModel(factory = AppViewModelProvider.Factory)
+    val postViewModel: PostViewModel = viewModel(factory = AppViewModelProvider.Factory)
     Scaffold(
         containerColor = Color.White,
         modifier = Modifier.nestedScroll(nestedScrollConnection),
@@ -195,6 +201,35 @@ fun GlobalApp() {
                     createNewPost = createNewPost,
                     onCreateNewPostBack = {
                         createNewPost = !createNewPost
+                    },
+                    onProfileClicked = {
+                        postViewModel.fetchUserProfile(it)
+                        appState.navigate(PostProfile)
+                    },
+                    onPostClicked = { post, user ->
+                        postViewModel.fetchUserPost(postId = post, userId = user)
+                        appState.navigate(PostDetails)
+                    },
+                    viewModel = postViewModel
+                )
+            }
+            composable<PostProfile> {
+                PostProfile(
+                    viewModel = postViewModel,
+                    onBackClicked = {
+                        appState.popUp()
+                    }
+                )
+            }
+            composable<PostDetails> {
+                PostDetails(
+                    viewModel = postViewModel,
+                    onProfileClicked = {
+                        postViewModel.fetchUserProfile(it)
+                        appState.navigate(PostProfile)
+                    },
+                    onBackClicked = {
+                        appState.popUp()
                     }
                 )
             }
@@ -209,6 +244,14 @@ fun GlobalApp() {
                     },
                     onLogoutClicked = {
                         appState.navigateAndPopUp(RegistrationLogin)
+                    },
+                    onPostClicked = { post, user ->
+                        postViewModel.fetchUserPost(postId = post, userId = user)
+                        appState.navigate(PostDetails)
+                    },
+                    onProfileClicked = {
+                        postViewModel.fetchUserProfile(it)
+                        appState.navigate(PostProfile)
                     }
                 )
             }

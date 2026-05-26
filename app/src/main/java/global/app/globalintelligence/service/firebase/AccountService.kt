@@ -1,6 +1,7 @@
 package global.app.globalintelligence.service.firebase
 
 import android.net.Uri
+import android.util.Log
 import androidx.compose.animation.core.snap
 import com.google.firebase.auth.EmailAuthCredential
 import com.google.firebase.auth.EmailAuthProvider
@@ -14,8 +15,12 @@ import androidx.core.net.toUri
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import global.app.globalintelligence.model.Comment
+import global.app.globalintelligence.model.NewCategory
 import global.app.globalintelligence.model.Post
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 
 
@@ -27,7 +32,7 @@ sealed class AuthResult {
 interface AccountService {
     suspend fun signIn(email: String, password: String): AuthResult
     suspend fun signUp(email: String, password: String): AuthResult
-    fun signOut()
+    fun signOut(): AuthResult
     val currentUser: FirebaseUser?
     val userCreationTimestamp: Long?
     suspend fun signInWithGoogle(idToken: String): AuthResult
@@ -38,12 +43,24 @@ interface AccountService {
     suspend fun createPost(post: Post, selectedImageUri: Uri?) : AuthResult
     fun getPosts() : Flow<List<Post>>
 
-    suspend fun saveCategory(categoryName: String)
-    fun getCategories(): Flow<List<String>>
+    fun getUserPosts(userId: String): Flow<List<Post>>
+    suspend fun getUserProfileById(userId: String): UserProfile
+    fun getUserPostById(postId: String): Flow<Post?>
+
+
+    suspend fun saveCategory(category: NewCategory)
+    fun getCategories(): Flow<List<NewCategory>>
 
     suspend fun uploadProfileImage(uri: Uri): String
     suspend fun changePassword(currentPassword: String, newPassword: String): AuthResult
     suspend fun deleteAccount(): AuthResult
+
+    suspend fun toggleLike(postId: String): AuthResult
+    suspend fun addComment(postId: String, text: String, parentCommentId: String): AuthResult
+    suspend fun toggleCommentLike(commentId: String): AuthResult
+    fun getComments(postId: String): Flow<List<Comment>>
+
+    fun getLikedPosts(userId: String): Flow<List<Post>>
 }
 
 class AccountServiceImpl(
@@ -99,8 +116,13 @@ class AccountServiceImpl(
         }
     }
 
-    override fun signOut() {
-        auth.signOut()
+    override fun signOut(): AuthResult {
+        return try {
+            auth.signOut()
+            AuthResult.Success
+        } catch (e: Exception) {
+            AuthResult.Error(e.localizedMessage ?: "log out failed")
+        }
     }
 
     override suspend fun changePassword(
@@ -173,18 +195,27 @@ class AccountServiceImpl(
 
     }
 
-    override suspend fun saveCategory(categoryName: String) {
+    override suspend fun saveCategory(category: NewCategory) {
+        val userProfile = getUserProfile()
+        val categoryId = category.newCategory.trim()
+
+        val categoryToSave = category.copy(
+            categoryId = categoryId,
+            newCategory = category.newCategory,
+            author = userProfile.info.username
+        )
+
         firestore.collection("categories")
-            .document(categoryName.trim())
-            .set(mapOf("name" to categoryName.trim()))
+            .document(categoryId)
+            .set(categoryToSave)
             .await()
     }
 
 
-    override fun getCategories(): Flow<List<String>> {
+    override fun getCategories(): Flow<List<NewCategory>> {
         return firestore.collection("categories")
             .snapshots()
-            .map { snapshots -> snapshots.documents.map { it.id } }
+            .map { snapshots -> snapshots.toObjects(NewCategory::class.java) }
     }
 
     override suspend fun createPost(
@@ -232,6 +263,41 @@ class AccountServiceImpl(
             }
     }
 
+    override fun getUserPostById(postId: String): Flow<Post?> {
+        return firestore.collection(POSTS)
+            .document(postId)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObject(Post::class.java)
+            }
+    }
+
+    override suspend fun getUserProfileById(userId: String): UserProfile {
+        return try {
+            val snapshot = firestore.collection(USER_PROFILE)
+                .document(userId)
+                .get()
+                .await()
+            snapshot.toObject(UserProfile::class.java) ?: UserProfile()
+        } catch (e: Exception) {
+            UserProfile()
+        }
+    }
+
+    override fun getUserPosts(userId: String): Flow<List<Post>> {
+        return firestore.collection(POSTS)
+            .whereEqualTo("userId", userId)
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(Post::class.java)
+            }
+            .catch { e ->
+                emit(emptyList())
+                println("Error fetching user posts: ${e.message}")
+            }
+    }
+
     override suspend fun getUserProfile(): UserProfile {
         val user = currentUser ?: throw Exception("User not authenticated")
 
@@ -243,6 +309,7 @@ class AccountServiceImpl(
 
             snapshot.toObject(UserProfile::class.java) ?: UserProfile()
         } catch (e: Exception) {
+            Log.e("AccountService", "Error fetching profile", e)
             UserProfile()
         }
     }
@@ -261,13 +328,100 @@ class AccountServiceImpl(
         }
     }
 
+    override suspend fun toggleCommentLike(commentId: String): AuthResult {
+        TODO("Not yet implemented")
+    }
 
+    override suspend fun toggleLike(postId: String): AuthResult {
+        val userId = currentUser?.uid ?: return AuthResult.Error("Login required")
+        val postRef = firestore.collection(POSTS).document(postId)
+
+        return try {
+            firestore.runTransaction { transaction ->
+                val snapshot = transaction.get(postRef)
+                val likedBy = snapshot.get("likedBy") as? List<String> ?: emptyList()
+
+                if (likedBy.contains(userId)) {
+                    transaction.update(postRef, "likedBy", likedBy - userId)
+                    transaction.update(postRef, "likesCount", (likedBy.size - 1).coerceAtLeast(0))
+                } else {
+                    transaction.update(postRef, "likedBy", likedBy + userId)
+                    transaction.update(postRef, "likesCount", likedBy.size + 1)
+                }
+            }.await()
+            AuthResult.Success
+        } catch (e: Exception) {
+            AuthResult.Error(e.localizedMessage ?: "Failed to update like")
+        }
+    }
+
+    override suspend fun addComment(postId: String, text: String, parentCommentId: String): AuthResult {
+        val user = currentUser ?: return AuthResult.Error("Not authenticated")
+        val userProfile = getUserProfile()
+        return try {
+            val postRef = firestore.collection(POSTS).document(postId)
+            val commentRef = firestore.collection(COMMENTS).document()
+
+            val comment = Comment(
+                commentId = commentRef.id,
+                postId = postId,
+                parentCommentId = parentCommentId,
+                userId = user.uid,
+                userName = userProfile.info.username,
+                userProfilePic = userProfile.info.profileImageUri,
+                text = text,
+                timestamp = System.currentTimeMillis()
+            )
+
+            firestore.runTransaction { transaction ->
+
+                val postSnapshot = transaction.get(postRef)
+                if (!postSnapshot.exists()) {
+                    throw Exception("Post no longer exists")
+                }
+
+                val currentCount = postSnapshot.getLong("commentsCount") ?: 0L
+
+                transaction.set(commentRef, comment)
+
+                transaction.update(postRef, "commentsCount", currentCount + 1)
+
+                null
+            }.await()
+            AuthResult.Success
+        } catch (e: Exception) {
+            AuthResult.Error(e.localizedMessage ?: "Failed to add comment")
+        }
+    }
+
+    override fun getComments(postId: String): Flow<List<Comment>> {
+        return firestore.collection(COMMENTS)
+            .whereEqualTo("postId", postId)
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshots -> snapshots.toObjects(Comment::class.java) }
+    }
+
+    override fun getLikedPosts(userId: String): Flow<List<Post>> {
+        return firestore.collection(POSTS)
+            .whereArrayContains("likedBy", userId)
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshots ->
+                snapshots.toObjects(Post::class.java)
+            }
+            .catch { e ->
+                emit(emptyList())
+                Log.e("AccountService", "Error fetching liked posts", e)
+            }
+    }
 
     companion object {
         const val USER_PROFILE = "userProfile"
         const val USER_IMAGE = "user_image"
         const val POSTS = "posts"
         const val POST_IMAGE = "post_images"
+        const val COMMENTS = "comments"
     }
 
 }

@@ -23,6 +23,16 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +59,7 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,6 +86,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import global.app.globalintelligence.AppViewModelProvider
+import global.app.globalintelligence.ui.screens.posts.EmptyPostsState
+import global.app.globalintelligence.ui.screens.posts.PostCard
+import global.app.globalintelligence.ui.screens.posts.PostCommentSheet
+import global.app.globalintelligence.ui.screens.posts.PostTab
 import global.app.globalintelligence.ui.theme.AppDimens
 import global.app.globalintelligence.ui.theme.gradient
 import kotlinx.coroutines.delay
@@ -90,13 +105,22 @@ enum class ProfileTabs(val title: String) {
     LIKES("Liked")
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     isSettings: Boolean,
     onSettingClicked: () -> Unit,
     onLogoutClicked: () -> Unit,
+    onPostClicked: (String, String) -> Unit,
+    onProfileClicked: (String) -> Unit,
     viewModel: ProfileLoginRegistrationViewModel = viewModel(factory = AppViewModelProvider.Factory)
 ) {
+    val sheetState = rememberModalBottomSheetState()
+    var showBottomSheet by rememberSaveable { mutableStateOf(false) }
+    var selectedPostImage by rememberSaveable { mutableStateOf("") }
+    var selectedPostId by rememberSaveable { mutableStateOf("") }
+    val comments by viewModel.comments.collectAsStateWithLifecycle()
+
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val userUiState by viewModel.userUiState.collectAsStateWithLifecycle()
     val basicInfo = userUiState.info
@@ -129,6 +153,10 @@ fun ProfileScreen(
 
     var isRefreshing by remember { mutableStateOf(false) }
 
+    val userPosts by viewModel.userPosts.collectAsStateWithLifecycle()
+    val likedPosts by viewModel.getLikedPosts.collectAsStateWithLifecycle()
+    val currentUser = viewModel.currentUserId
+
     if (deleteAccount) {
         GlobalAlert(
             content = {
@@ -160,16 +188,21 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             if (userUiState.isLoading && !isRefreshing) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.Blue)
+                }
             } else {
                 Column(
-                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     if (isSettings) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = AppDimens.paddingMedium, vertical = AppDimens.paddingSmall),
+                                .padding(
+                                    horizontal = AppDimens.paddingMedium,
+                                    vertical = AppDimens.paddingSmall
+                                ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
@@ -229,108 +262,217 @@ fun ProfileScreen(
                             }
                         }
                     }
-                    ProfileImageAndSetting(
-                        image = selectedImageUri?.toString() ?: basicInfo.profileImageUri,
-                        onImageClicked = { selectedImageLauncher.launch("image/*")},
-                        onLogoutClicked = {
-                            viewModel.logOut(onLogoutComplete = { onLogoutClicked() })
-                        },
-                        onSettingClicked = onSettingClicked,
-                        isSettings = isSettings
-                    )
-                    if (isSettings) {
-                        Spacer(Modifier.height(40.dp))
-                        ProfileBasicInfo(
-                            fullName = basicInfo.fullName,
-                            onFullNameChanged = { viewModel.onBasicFullNameChanged(it) },
-                            userName = basicInfo.username,
-                            onUsernameChanged = { viewModel.onUsernameChanged(it) },
-                            bio = basicInfo.bio,
-                            onBioChanged = { viewModel.onBioChanged(it) }
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        ProfileContactInfo(
-                            email = contact.email,
-                            onEmailChanged = {},
-                            location = contact.location,
-                            onLocationChanged = { viewModel.onLocationChanged(it) },
-                            website = contact.website,
-                            onWebsiteChanged = { viewModel.onWebsiteChanged(it) }
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        ProfileSecurity(
-                            currentPassword = uiState.currentPassword,
-                            onCurrentPassword = { viewModel.onCurrentPasswordChanged(it) },
-                            newPassword = uiState.newPassword,
-                            onNewPassword = { viewModel.onNewPasswordChanged(it) },
-                            confirmPassword = uiState.confirmNewPassword,
-                            onConfirmPassword = { viewModel.onConfirmNewPasswordChanged(it) },
-                            onUpdatePassword = {
-                                viewModel.updatePassword(onPasswordChanged = {
-                                    onSettingClicked()
-                                })
-                            },
-                            isError = uiState.updatePasswordErrorMessage != null,
-                            isLoading = uiState.isPasswordChanging
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        ProfilePrivacy(
-                            privateAccount = preference.isPrivateAccount,
-                            onPrivateAccountChanged = { viewModel.onPrivateAccountChanged(it) },
-                            showActivity = preference.showActivityStatus,
-                            onShowActivityChanged = { viewModel.onShowActivityChanged(it) },
-                            pushNotication = preference.allowNotification,
-                            onPushNotificationChanged = { viewModel.onPushNotificationChanged(it) }
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        ProfileDangerZone(onDeleteAccount = { deleteAccount = !deleteAccount })
-                        Spacer(Modifier.height(20.dp))
-                    } else {
-                        ProfileNameAndInfo(
-                            userName = basicInfo.fullName.capitalizeWords(),
-                            username = basicInfo.username,
-                            userBio = basicInfo.bio,
-                            dateJoined = dateJoined,
-                            userLocation = contact.location,
-                            userWebsite = contact.website,
-                            numberPost = userUiState.stats.postsCount,
-                            numberOfFollowers = userUiState.stats.followersCount,
-                            numberOfFollowing = userUiState.stats.followingCount
-                        )
-                        Spacer(Modifier.height(AppDimens.paddingMedium))
-                        HorizontalDivider(
-                            color = Color.Black.copy(0.1f),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(AppDimens.paddingSmall))
-                        SecondaryTabRow(
-                            selectedTabIndex = selectedTab,
-                            containerColor = Color.White,
-                            indicator = {
-                                TabRowDefaults.SecondaryIndicator(
-                                    modifier = Modifier.tabIndicatorOffset(selectedTabIndex = selectedTab),
-                                    color = Color.Blue
+
+                    LazyVerticalStaggeredGrid (
+                        columns = StaggeredGridCells.Adaptive(AppDimens.dp_250),
+                        horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
+                        verticalItemSpacing = AppDimens.paddingSmall,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        item(span = StaggeredGridItemSpan.FullLine) {
+                            Column {
+                                ProfileImageAndSetting(
+                                    image = selectedImageUri?.toString() ?: basicInfo.profileImageUri,
+                                    onImageClicked = { selectedImageLauncher.launch("image/*") },
+                                    onLogoutClicked = {
+                                        viewModel.logOut(onLogoutComplete = { onLogoutClicked() })
+                                    },
+                                    onSettingClicked = onSettingClicked,
+                                    isSettings = isSettings
                                 )
+                                if (isSettings) {
+                                    Spacer(Modifier.height(40.dp))
+                                    ProfileBasicInfo(
+                                        fullName = basicInfo.fullName,
+                                        onFullNameChanged = { viewModel.onBasicFullNameChanged(it) },
+                                        userName = basicInfo.username,
+                                        onUsernameChanged = { viewModel.onUsernameChanged(it) },
+                                        bio = basicInfo.bio,
+                                        onBioChanged = { viewModel.onBioChanged(it) }
+                                    )
+                                    Spacer(Modifier.height(20.dp))
+                                    ProfileContactInfo(
+                                        email = contact.email,
+                                        onEmailChanged = {},
+                                        location = contact.location,
+                                        onLocationChanged = { viewModel.onLocationChanged(it) },
+                                        website = contact.website,
+                                        onWebsiteChanged = { viewModel.onWebsiteChanged(it) }
+                                    )
+                                    Spacer(Modifier.height(20.dp))
+                                    ProfileSecurity(
+                                        currentPassword = uiState.currentPassword,
+                                        onCurrentPassword = { viewModel.onCurrentPasswordChanged(it) },
+                                        newPassword = uiState.newPassword,
+                                        onNewPassword = { viewModel.onNewPasswordChanged(it) },
+                                        confirmPassword = uiState.confirmNewPassword,
+                                        onConfirmPassword = { viewModel.onConfirmNewPasswordChanged(it) },
+                                        onUpdatePassword = {
+                                            viewModel.updatePassword(onPasswordChanged = {
+                                                onSettingClicked()
+                                            })
+                                        },
+                                        isError = uiState.updatePasswordErrorMessage != null,
+                                        isLoading = uiState.isPasswordChanging
+                                    )
+                                    Spacer(Modifier.height(20.dp))
+                                    ProfilePrivacy(
+                                        privateAccount = preference.isPrivateAccount,
+                                        onPrivateAccountChanged = { viewModel.onPrivateAccountChanged(it) },
+                                        showActivity = preference.showActivityStatus,
+                                        onShowActivityChanged = { viewModel.onShowActivityChanged(it) },
+                                        pushNotication = preference.allowNotification,
+                                        onPushNotificationChanged = { viewModel.onPushNotificationChanged(it) }
+                                    )
+                                    Spacer(Modifier.height(20.dp))
+                                    ProfileDangerZone(onDeleteAccount = { deleteAccount = !deleteAccount })
+                                    Spacer(Modifier.height(20.dp))
+                                } else {
+                                    ProfileNameAndInfo(
+                                        userName = basicInfo.fullName.capitalizeWords(),
+                                        username = basicInfo.username,
+                                        userBio = basicInfo.bio,
+                                        dateJoined = dateJoined,
+                                        userLocation = contact.location,
+                                        userWebsite = contact.website,
+                                        numberPost = userPosts.size,
+                                        numberOfFollowers = userUiState.stats.followersCount,
+                                        numberOfFollowing = userUiState.stats.followingCount
+                                    )
+                                    Spacer(Modifier.height(AppDimens.paddingMedium))
+                                    HorizontalDivider(
+                                        color = Color.Black.copy(0.1f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(AppDimens.paddingSmall))
+                                    SecondaryTabRow(
+                                        selectedTabIndex = selectedTab,
+                                        containerColor = Color.White,
+                                        indicator = {
+                                            TabRowDefaults.SecondaryIndicator(
+                                                modifier = Modifier.tabIndicatorOffset(selectedTabIndex = selectedTab),
+                                                color = Color.Blue
+                                            )
+                                        }
+                                    ) {
+                                        ProfileTabs.entries.forEachIndexed { index, tabs ->
+                                            Tab(
+                                                selected = selectedTab == index,
+                                                onClick = { selectedTab = index },
+                                                text = {
+                                                    Text(
+                                                        text = tabs.title,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = if (selectedTab == index) FontWeight.ExtraBold else FontWeight.Medium,
+                                                        color = if (selectedTab == index) Color.Blue else Color.Gray
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                        ) {
-                            ProfileTabs.entries.forEachIndexed { index, tabs ->
-                                Tab(
-                                    selected = selectedTab == index,
-                                    onClick = { selectedTab = index },
-                                    text = {
-                                        Text(
-                                            text = tabs.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = if (selectedTab == index) FontWeight.ExtraBold else FontWeight.Medium,
-                                            color = if (selectedTab == index) Color.Blue else Color.Gray
+                        }
+
+                        when (selectedTab) {
+                            0 -> {
+                                if (userPosts.isEmpty()) {
+                                    item { EmptyPostsState(category = ProfileTabs.entries[selectedTab].title) }
+                                } else {
+                                    items(userPosts, key = {it.postId} ) { post ->
+                                        PostCard(
+                                            posts = post,
+                                            onPostClicked = { onPostClicked(post.postId, post.userId) },
+                                            onProfileClicked = {},
+                                            currentId = currentUser,
+                                            onLikesClicked = {
+                                                viewModel.toggleLike(post.postId)
+                                            },
+                                            onCommentsClicked = {
+                                                viewModel.setPostId(post.postId)
+                                                selectedPostImage = post.userId
+                                                showBottomSheet = true
+                                            },
+                                            onRepostsClicked = {}
                                         )
                                     }
-                                )
+                                }
+
+                                if (uiState.isFetchingPosts) {
+                                    item {
+                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier,
+                                                color = Color.Blue
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            1 -> {
+                                if (likedPosts.isEmpty()) {
+                                    item { EmptyPostsState(category = ProfileTabs.entries[selectedTab].title) }
+                                } else {
+                                    items(likedPosts, key = {it.postId} ) { post ->
+                                        PostCard(
+                                            posts = post,
+                                            onPostClicked = { onPostClicked(post.postId, post.userId) },
+                                            onProfileClicked = {
+                                                onProfileClicked(post.userId)
+
+                                            },
+                                            currentId = currentUser,
+                                            onLikesClicked = {
+                                                viewModel.toggleLike(post.postId)
+                                            },
+                                            onCommentsClicked = {
+                                                viewModel.setPostId(post.postId)
+                                                selectedPostImage = post.userId
+                                                showBottomSheet = true
+                                            },
+                                            onRepostsClicked = {}
+                                        )
+                                    }
+                                }
+
+                                if (uiState.isFetchingLikedPost) {
+                                    item {
+                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier,
+                                                color = Color.Blue
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+        if (showBottomSheet) {
+            PostCommentSheet(
+                state = sheetState,
+                onDismiss = { showBottomSheet = false },
+                postId = selectedPostId,
+                comments = comments,
+                currentUserPic = uiState.currentUserProfilePic ?: "",
+                userComment = uiState.commentText,
+                userCommentChanged = { viewModel.onCommentTextChanged(it) },
+                onSendClicked = { viewModel.sendComment(selectedPostId) },
+                isLoading = uiState.isCommenting,
+                onImageClick = { onProfileClicked(selectedPostImage) },
+                onLikeClicked = {},
+                currentUserId = "",
+                onSendReplyClick = TODO(),
+                replyingToCommentId = TODO(),
+                onReplyClicked = TODO(),
+                userReply = TODO(),
+                userReplyChanged = TODO(),
+                onCancelReply = TODO()
+            )
         }
     }
 }
@@ -445,7 +587,7 @@ fun String.capitalizeWords(): String {
     }
 }
 
-private fun formatTimestamp(timestamp: Long): String {
+fun formatTimestamp(timestamp: Long): String {
     if (timestamp == 0L) return "joined recently"
 
     val formatter = DateTimeFormatter.ofPattern("MMM dd, yyyy", Locale.getDefault())
@@ -524,7 +666,7 @@ private fun ProfileNameAndInfo(
  * Helper for keep the Metadata (Icon + Text) clean
  */
 @Composable
-private fun ProfileMetaItem(icon: Int, label: String, color: Color) {
+fun ProfileMetaItem(icon: Int, label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             painter = painterResource(icon),

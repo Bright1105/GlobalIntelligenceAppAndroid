@@ -1,5 +1,6 @@
 package global.app.globalintelligence.ui.screens.posts
 
+import android.annotation.SuppressLint
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,16 +23,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,18 +56,28 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,21 +92,29 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.R
+import global.app.globalintelligence.model.Comment
 import global.app.globalintelligence.model.Post
 import global.app.globalintelligence.ui.screens.profile.GlobalTextField
 import global.app.globalintelligence.ui.screens.stories.StoriesIcon
 import global.app.globalintelligence.ui.screens.stories.StoriesTab
 import global.app.globalintelligence.ui.theme.AppDimens
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.internal.format
 
 enum class PostTab(val title: String, @param:DrawableRes val image: Int) {
+    ALL("All", R.drawable.heart),
     JOKE("Joke", R.drawable.lol),
     News("News", R.drawable.news),
     RIDDLES("Riddles", R.drawable.puzzle),
@@ -96,109 +124,586 @@ enum class PostTab(val title: String, @param:DrawableRes val image: Int) {
 
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PostScreen(
     createNewPost: Boolean,
     onCreateNewPostBack: () -> Unit,
+    onProfileClicked: (String) -> Unit,
+    onPostClicked: (String, String) -> Unit,
     viewModel: PostViewModel = viewModel(factory = AppViewModelProvider.Factory)
 ) {
+
+    val sheetState = rememberModalBottomSheetState()
+    var showBottomSheet by rememberSaveable { mutableStateOf(false) }
+    var selectedPostId by rememberSaveable { mutableStateOf("") }
+    var selectedPostImage by rememberSaveable { mutableStateOf("") }
+
+    val comments by viewModel.comments.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     val posts by viewModel.posts.collectAsStateWithLifecycle()
 
-
-    Column(modifier = Modifier.fillMaxSize()) {
-
-        if (createNewPost) {
-            CreatePostAppbar(
-                onBackClick = onCreateNewPostBack,
-                onPostClicked = { viewModel.createPost { onCreateNewPostBack() }},
-                viewModel = viewModel
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(AppDimens.paddingMedium)
-            ) {
-                CreatePostCard(viewModel)
+    val filteredPosts = remember(posts, selectedTab) {
+        when (val tab = PostTab.entries[selectedTab]) {
+            PostTab.ALL -> posts
+            PostTab.OTHERS -> {
+                val standardTitles = PostTab.entries
+                    .filter { it != PostTab.ALL && it != PostTab.OTHERS }
+                    .map { it.title }
+                posts.filter { it.category !in standardTitles }
             }
-        } else {
+            else -> posts.filter { it.category == tab.title }
+        }
+    }
 
-            Column {
-                PrimaryScrollableTabRow(
-                    selectedTabIndex = selectedTab,
-                    edgePadding = AppDimens.paddingMedium,
-                    containerColor = Color.White,
-                    divider = {
-                        HorizontalDivider(
-                            color = Color.Black.copy(0.1f),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    },
-                    indicator = {}
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackBarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(uiState.errorMessage) {
+        uiState.errorMessage?.let {
+            snackBarHostState.showSnackbar(it)
+            viewModel.clearError()
+        }
+    }
+
+    var isRefreshing by remember { mutableStateOf(false) }
+
+
+    Scaffold(
+        containerColor = Color.White,
+        snackbarHost = { SnackbarHost(snackBarHostState) }
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (createNewPost) {
+                CreatePostAppbar(
+                    onBackClick = onCreateNewPostBack,
+                    onPostClicked = { viewModel.createPost { onCreateNewPostBack() }},
+                    viewModel = viewModel
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(AppDimens.paddingMedium)
                 ) {
-                    PostTab.entries.forEachIndexed { index, tabs ->
-                        Tab(
-                            selected = selectedTab == index,
-                            onClick = {},
-                            text = {
-                                StoriesTab(
-                                    text = tabs.title,
-                                    selected = selectedTab == index,
-                                    onClick = {
-                                        selectedTab = index
-                                    }
-                                )
-                            },
-                            modifier = Modifier.padding(AppDimens.paddingSmall)
+                    CreatePostCard(viewModel)
+                }
+            } else {
+
+                Column {
+                    PrimaryScrollableTabRow(
+                        selectedTabIndex = selectedTab,
+                        edgePadding = AppDimens.paddingMedium,
+                        containerColor = Color.White,
+                        divider = {
+                            HorizontalDivider(
+                                color = Color.Black.copy(0.1f),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
+                        indicator = {}
+                    ) {
+                        PostTab.entries.forEachIndexed { index, tabs ->
+                            Tab(
+                                selected = selectedTab == index,
+                                onClick = {},
+                                text = {
+                                    StoriesTab(
+                                        text = tabs.title,
+                                        selected = selectedTab == index,
+                                        onClick = {
+                                            selectedTab = index
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.padding(AppDimens.paddingSmall)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onCreateNewPostBack,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.Blue),
+                        elevation = ButtonDefaults.buttonElevation(AppDimens.cardElevation),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = AppDimens.paddingMedium, vertical = AppDimens.paddingSmall)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.createNewPost),
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
-                Button(
-                    onClick = onCreateNewPostBack,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Blue),
-                    elevation = ButtonDefaults.buttonElevation(AppDimens.cardElevation),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = AppDimens.paddingMedium, vertical = AppDimens.paddingSmall)
-                ) {
-                    Text(
-                        text = stringResource(R.string.createNewPost),
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    PullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = {
+                            isRefreshing = true
+                            scope.launch {
+                                delay(1500)
+                                isRefreshing = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (filteredPosts.isEmpty()) {
+                            EmptyPostsState(category = PostTab.entries[selectedTab].title)
+                        } else {
+                            LazyVerticalStaggeredGrid (
+                                columns = StaggeredGridCells.Adaptive(AppDimens.dp_250),
+                                horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
+                                verticalItemSpacing = AppDimens.paddingSmall,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(filteredPosts, key = { it.postId }) { post ->
+                                    PostCard(
+                                        posts = post,
+                                        onPostClicked = {
+                                            onPostClicked(post.postId, post.userId)
+                                        },
+                                        onProfileClicked = { onProfileClicked(post.userId) },
+                                        currentId = viewModel.currentUserId,
+                                        onLikesClicked = {
+                                            viewModel.toggleLike(post.postId)
+                                        },
+                                        onCommentsClicked = {
+                                            selectedPostId = post.postId
+                                            selectedPostImage = post.userId
+                                            viewModel.fetchUserPost(post.postId, post.userId)
+                                            showBottomSheet = true
+                                        },
+                                        onRepostsClicked = {}
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(AppDimens.dp_250),
-                    contentPadding = PaddingValues(AppDimens.paddingMedium),
-                    horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
-                    verticalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(posts, key = { it.postId }) { post ->
-                        PostCard(
-                            posts = post,
-                            onPostClicked = {},
-                            onProfileClicked = {}
+                    if (uiState.isFetchingPosts && posts.isEmpty()) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center),
+                            color = Color.Blue
                         )
                     }
                 }
             }
         }
+
+        if (showBottomSheet) {
+            PostCommentSheet(
+                state = sheetState,
+                onDismiss = { showBottomSheet = false },
+                postId = selectedPostId,
+                comments = comments,
+                currentUserPic = uiState.currentUserProfilePic ?: "",
+                userComment = uiState.commentText,
+                userCommentChanged = { viewModel.onCommentTextChanged(it) },
+                onSendClicked = { viewModel.sendComment(selectedPostId) },
+                isLoading = uiState.isCommenting,
+                onImageClick = { onProfileClicked(selectedPostImage) },
+                onLikeClicked = {},
+                currentUserId = viewModel.currentUserId,
+                onSendReplyClick = { commentId, username ->
+                    viewModel.sendReply(
+                        postId = selectedPostId,
+                        parentCommentId = commentId,
+                        username = username
+                    )
+                },
+                onReplyClicked = { commentId, username ->
+                    viewModel.onReplyClicked(commentId = commentId, userName = username)
+                },
+                replyingToCommentId = uiState.replyingToCommentId ?: "",
+                userReply = uiState.userReply,
+                userReplyChanged = { viewModel.onUserReplyChanged(it) },
+                onCancelReply = { viewModel.onCancelReply() },
+            )
+        }
     }
 
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PostCard(
+fun PostCommentSheet(
+    state: SheetState,
+    onDismiss: () -> Unit,
+    postId: String,
+    comments: List<Comment>,
+    currentUserPic: String,
+    userComment: String,
+    userCommentChanged: (String) -> Unit,
+    onSendClicked: (String) -> Unit,
+    onSendReplyClick: (String, String) -> Unit,
+    isLoading: Boolean,
+    onImageClick: () -> Unit,
+    onLikeClicked: (String) -> Unit,
+    currentUserId: String,
+    replyingToCommentId: String,
+    onReplyClicked: (String, String) -> Unit,
+    userReply: String,
+    userReplyChanged: (String) -> Unit,
+    onCancelReply: () -> Unit
+) {
+    val milkWhite = Color(0xFFF0F2F5)
+
+    val topLevelComments = remember(comments) { comments.filter { it.parentCommentId.isNullOrEmpty() }}
+
+    var isReplying by rememberSaveable { mutableStateOf(false) }
+    ModalBottomSheet(
+        modifier = Modifier,
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        containerColor = Color.White,
+        contentWindowInsets = { WindowInsets.ime }
+    ) {
+        Column(
+            modifier = Modifier.fillMaxHeight(0.9f).padding(horizontal = AppDimens.paddingMedium)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(vertical = AppDimens.paddingSmall)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.comments),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${comments.size} ${stringResource(R.string.comments)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.Gray
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(AppDimens.iconMedium)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.cancelr),
+                        contentDescription = stringResource(R.string.remove),
+                        tint = Color.Gray,
+                        modifier = Modifier.size(AppDimens.iconMedium)
+                    )
+                }
+            }
+            HorizontalDivider(color = Color.LightGray.copy(0.3f))
+
+            if (!comments.isEmpty()) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(vertical = AppDimens.paddingSmall)
+                ) {
+                    items(topLevelComments, key = { it.commentId }) { parent ->
+//                        PostCommentAndImage(
+//                            commentPic = comment.userProfilePic,
+//                            commentName = comment.userName,
+//                            commentContent = comment.text,
+//                            commentTime = formateTimeStamp(comment.timestamp),
+//                            onLikeClick = {},
+//                            onReplyClick = {},
+//                            likeCount = 2,
+//                            liked = true,
+//                            onImageClick = onImageClick
+//                        )
+                        CommentItem(
+                            comment = parent,
+                            onReplyClick = onReplyClicked,
+                            onLikeClick = onLikeClicked,
+                            currentUserId = currentUserId,
+                            showReplyButton = true,
+                            isRely = replyingToCommentId == parent.commentId,
+                            onImageClick = onImageClick,
+                            isReplying = replyingToCommentId == parent.commentId,
+                            userComment = userReply,
+                            userCommentChanged = userReplyChanged,
+                            onSendClicked = onSendReplyClick,
+                            isLoading = isLoading,
+                            onCancelReply = onCancelReply,
+                            replyToUsername = parent.userName
+                        )
+
+                        val replies = comments.filter { it.parentCommentId == parent.commentId }
+                        replies.forEach { reply ->
+                            CommentItem(
+                                comment = reply,
+                                onReplyClick = onReplyClicked,
+                                onLikeClick = onLikeClicked,
+                                currentUserId = currentUserId,
+                                isRely = replyingToCommentId == reply.commentId,
+                                showReplyButton = true,
+                                onImageClick = onImageClick,
+                                isReplying = replyingToCommentId == reply.commentId,
+                                userComment = userComment,
+                                userCommentChanged = userCommentChanged,
+                                onSendClicked = onSendReplyClick,
+                                isLoading = isLoading,
+                                onCancelReply = onCancelReply,
+                                replyToUsername = reply.userName
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    EmptyPostsState(message = stringResource(R.string.no_comments_yet), "")
+                }
+            }
+
+            PostComment(
+                image = currentUserPic,
+                value = userComment,
+                onValueChanged = userCommentChanged,
+                onSendClicked = { onSendClicked(postId) },
+                isLoading = isLoading
+            )
+        }
+    }
+}
+
+@Composable
+fun CommentItem(
+    comment: Comment,
+    onReplyClick: (String, String) -> Unit,
+    onLikeClick: (String) -> Unit,
+    currentUserId: String,
+    isRely: Boolean,
+    showReplyButton: Boolean,
+    onImageClick: () -> Unit,
+    isReplying: Boolean,
+    userComment: String,
+    userCommentChanged: (String) -> Unit,
+    onSendClicked: (String, String) -> Unit,
+    isLoading: Boolean,
+    onCancelReply: () -> Unit,
+    replyToUsername: String
+) {
+    val liked = comment.likedBy.contains(currentUserId)
+    val milkWhite = Color(0xFFF0F2F5)
+    Row(
+        modifier = Modifier
+            .padding(start = 12.dp, top = 8.dp, end = 12.dp)
+            .fillMaxWidth()
+    ) {
+        AsyncImage(
+            model = comment.userProfilePic,
+            contentDescription = null,
+            placeholder = painterResource(R.drawable.loading),
+            error = painterResource(R.drawable.networkerror),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(40.dp).clip(CircleShape).clickable { onImageClick() }
+        )
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = milkWhite),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(Modifier.padding(8.dp)) {
+                    Text(comment.userName, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, color = Color.Black)
+                    Text(comment.text, style = MaterialTheme.typography.bodyMedium, color = Color.Black)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
+                Text(formateTimeStamp(comment.timestamp), style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                Spacer(Modifier.width(8.dp))
+
+                TextButton(onClick = { onLikeClick(comment.commentId) }) {
+                    Text(
+                        text = if (comment.likesCount > 0) "Liked (${comment.likesCount})" else "Like",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (liked) Color.Red else Color.Gray
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+
+                if (showReplyButton) {
+                    TextButton(onClick = { onReplyClick(comment.commentId, comment.userName) }) {
+                        Text(
+                            text = stringResource(R.string.reply),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.Gray
+                        )
+                    }
+                }
+            }
+
+            if (isReplying) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).padding(start = 48.dp)
+                ) {
+                    GlobalTextField(
+                        value = userComment,
+                        onValueChange = userCommentChanged,
+                        label = "Reply to $replyToUsername...",
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        singleLine = true,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
+                        onClick = { onSendClicked(comment.commentId, comment.userName) },
+                        enabled = userComment.isNotBlank() && !isLoading,
+                        modifier = Modifier.background(Color.Blue, CircleShape).size(36.dp)
+                    ) {
+                        if (isLoading) CircularProgressIndicator(Modifier.size(16.dp), color= Color.White)
+                        else Icon(painter = painterResource(R.drawable.sharepost), null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = onCancelReply,
+                        modifier = Modifier.background(Color.LightGray.copy(alpha = 0.4f), CircleShape).size(36.dp)
+                    ) {
+                        Icon(painterResource(R.drawable.cancelr), null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostCommentAndImage(
+    commentPic: String?,
+    commentName: String,
+    commentContent: String,
+    commentTime: String,
+    likeCount: Int = 0,
+    liked: Boolean = false,
+    onLikeClick: () -> Unit = {},
+    onReplyClick: () -> Unit = {},
+    onImageClick: () -> Unit
+) {
+    val milkWhite = Color(0xFFF0F2F5)
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+
+    ) {
+        AsyncImage(
+            model = commentPic,
+            contentDescription = null,
+            placeholder = painterResource(R.drawable.loading),
+            error = painterResource(R.drawable.networkerror),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .clickable { onImageClick() }
+                .size(40.dp)
+                .clip(CircleShape)
+                .border(1.dp, Color.LightGray.copy(0.5f), CircleShape)
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = milkWhite),
+                shape = RoundedCornerShape(
+                    topStart = 4.dp, // Shorter corner near the profile pic
+                    topEnd = 16.dp,
+                    bottomEnd = 16.dp,
+                    bottomStart = 16.dp
+                ),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(
+                            horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = commentName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.Black,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                    )
+                    Text(
+                        text = commentContent,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.Black.copy(0.8f),
+                        lineHeight = 20.sp
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp, start = 4.dp)) {
+                Text(commentTime, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = if (likeCount > 0) "Liked ($likeCount)" else "Like",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (liked) Color.Red else Color.Gray,
+                    modifier = Modifier.clickable { onLikeClick() }
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = stringResource(R.string.reply),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.Gray,
+                    modifier = Modifier.clickable { onReplyClick() }
+                )
+            }
+        }
+    }
+}
+
+
+
+@Composable
+fun EmptyPostsState(message: String? = null ,category: String) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(AppDimens.paddingLarge),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.idea),
+            contentDescription = null,
+            modifier = Modifier.size(80.dp),
+            tint = Color.LightGray.copy(alpha = 0.5f)
+        )
+        Spacer(Modifier.height(AppDimens.paddingMedium))
+        Text(
+            text = if (message.isNullOrEmpty()) "No posts in $category yet" else message,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.Gray
+        )
+        Text(
+            text = "Be the first to share something interesting!",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.LightGray,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+fun PostCard(
     posts: Post,
-    onProfileClicked: () -> Unit,
-    onPostClicked: () -> Unit
+    onProfileClicked: () -> Unit = {},
+    onPostClicked: () -> Unit,
+    currentId: String = "",
+    onLikesClicked: () -> Unit,
+    onCommentsClicked: () -> Unit,
+    onRepostsClicked: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -226,16 +731,17 @@ private fun PostCard(
                 numOfLikes = posts.likesCount,
                 numOfComments = posts.commentsCount,
                 numOfReposts = posts.reshareCount,
-                onLikesClicked = {},
-                onCommentsClicked = {},
-                onRepostsClicked = {},
-                time = formateTimeStamp(posts.timestamp)
+                onLikesClicked = onLikesClicked,
+                onCommentsClicked = onCommentsClicked,
+                onRepostsClicked = onRepostsClicked,
+                time = formateTimeStamp(posts.timestamp),
+                liked = posts.likedBy.contains(currentId)
             )
         }
     }
 }
 
-private fun formateTimeStamp(timestamp: Long): String {
+fun formateTimeStamp(timestamp: Long): String {
     val diff = System.currentTimeMillis() - timestamp
     val seconds = diff / 1000
     val minutes = seconds / 60
@@ -263,6 +769,7 @@ private fun PostBodyAndStats(
     onCommentsClicked: () -> Unit,
     onRepostsClicked: () -> Unit,
     time: String,
+    liked: Boolean,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -277,7 +784,9 @@ private fun PostBodyAndStats(
                 text = body,
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color.Black,
-                maxLines = 6
+                maxLines = 4,
+                textAlign = TextAlign.Justify,
+                overflow = TextOverflow.Ellipsis
             )
             if (image != null) {
                 Spacer(Modifier.padding(AppDimens.paddingSmall))
@@ -295,7 +804,7 @@ private fun PostBodyAndStats(
             }
             Spacer(Modifier.padding(AppDimens.paddingSmall))
             Surface(
-                color = Color.Blue.copy(alpha = 0.4f),
+                color = Color.Blue.copy(alpha = 0.2f),
                 shape = MaterialTheme.shapes.extraSmall
             ) {
                 Text(
@@ -318,10 +827,11 @@ private fun PostBodyAndStats(
             modifier = Modifier.fillMaxWidth().padding(vertical = AppDimens.paddingSmall)
         ) {
             StoriesIcon(
-                icon = R.drawable.heart,
+                icon = if (liked) R.drawable.heartr else R.drawable.heart,
                 description = R.string.favourite,
                 numOf = if (numOfLikes > 0) numOfLikes.toString() else "",
-                onClick = onLikesClicked
+                onClick = onLikesClicked,
+                color = if (liked) Color.Red else Color.Black
             )
             StoriesIcon(
                 icon = R.drawable.comment,
@@ -367,7 +877,7 @@ private fun PostPicAndUser(
             error = painterResource(R.drawable.handshake),
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(AppDimens.iconLarge)
+                .size(60.dp)
                 .clip(CircleShape)
         )
         Spacer(Modifier.width(AppDimens.paddingMedium))
@@ -465,8 +975,13 @@ private fun CreatePostCard(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedImageUri by viewModel.selectedImageUri.collectAsStateWithLifecycle()
+
+    val createPostTabs  = remember {
+        PostTab.entries.filter { it != PostTab.ALL }
+    }
+
     var selectedCategory by rememberSaveable { mutableStateOf(PostTab.JOKE) }
-    val carouselState = rememberCarouselState { PostTab.entries.size }
+    val carouselState = rememberCarouselState { createPostTabs.size }
 
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -477,6 +992,10 @@ private fun CreatePostCard(
 
     var expanded by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
+
+    LaunchedEffect(selectedCategory == PostTab.OTHERS) {
+        viewModel.getCategories()
+    }
 
 
     Card(
@@ -506,7 +1025,7 @@ private fun CreatePostCard(
                     .fillMaxWidth()
                     .height(110.dp)
             ) { index ->
-                val tab = PostTab.entries[index]
+                val tab = createPostTabs[index]
                 val isSelected = selectedCategory == tab
 
                 val containerColor by animateColorAsState(
@@ -553,48 +1072,107 @@ private fun CreatePostCard(
             AnimatedVisibility(selectedCategory == PostTab.OTHERS) {
                 Column {
                     Spacer(Modifier.height(AppDimens.paddingSmall))
-                    GlobalTextField(
-                        value = uiState.newCategoryLabel,
-                        onValueChange = { viewModel.onNewCategoryLabel(it) },
-                        label = stringResource(R.string.newCategory),
-                        singleLine = true,
-                        trailingIcon = {
-                            if (uiState.post.newCategory.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { expanded = true }
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.downarrow),
-                                        contentDescription = stringResource(R.string.listOfCategory),
-                                        tint = Color.Black
+                    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = AppDimens.paddingMedium)) {
+                        GlobalTextField(
+                            value = uiState.newCategoryLabel,
+                            onValueChange = { viewModel.onNewCategoryLabel(it) },
+                            label = stringResource(R.string.newCategory),
+                            singleLine = true,
+                            trailingIcon = {
+                                if (uiState.availableNewCategories.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { expanded = true },
+                                        modifier = Modifier.size(AppDimens.iconSmall)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.downarrow),
+                                            contentDescription = stringResource(R.string.listOfCategory),
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(AppDimens.iconSmall)
+                                        )
+                                    }
+                                } else {
+                                    CircularProgressIndicator(
+                                        color = Color.Blue,
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
+                            },
+                            maxLines = 1,
+                            modifier = Modifier
+                                .fillMaxWidth()
+
+                        )
+                        DropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false },
+                            scrollState = scrollState,
+                            modifier = Modifier.fillMaxWidth(0.5f)
+                        ) {
+                            uiState.availableNewCategories.forEach { item ->
+                                DropdownMenuItem(
+                                    text = {
+                                        if (uiState.newCategoriesLoading) {
+                                            Column(
+                                                verticalArrangement = Arrangement.Center,
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    color = Color.Blue,
+                                                    modifier = Modifier.fillMaxWidth().size(30.dp)
+                                                )
+                                            }
+                                        } else {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = item.newCategory,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = Color.Black
+                                                )
+                                                Spacer(Modifier.width(AppDimens.paddingSmall))
+                                                Text(
+                                                    text = "Created by: ${item.author}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = Color.Blue
+                                                )
+                                            }
+
+                                        }
+                                    },
+                                    onClick = {
+                                        viewModel.onNewCategoryLabel(item.newCategory)
+                                        expanded = false
+                                    }
+                                )
                             }
+                        }
+                    }
+
+
+                    Button(
+                        onClick = { viewModel.onSaveCategoryClicked() },
+                        enabled = uiState.newCategoryLabel.isNotBlank() && !uiState.newCategoriesLoading && !uiState.availableNewCategories.any {
+                            it.newCategory.equals(uiState.newCategoryLabel.trim(), ignoreCase = true)
                         },
-                        maxLines = 1,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = AppDimens.paddingMedium)
-                    )
-                    DropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false },
-                        scrollState = scrollState
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.Blue),
+                        modifier = Modifier.fillMaxWidth().padding(AppDimens.paddingMedium)
                     ) {
-                        uiState.post.newCategory.forEach { item ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = item,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.Black
-                                    )
-                                },
-                                onClick = {
-                                    viewModel.onNewCategoryLabel(item)
-                                }
+                        if (uiState.savingNewCategory) {
+                            CircularProgressIndicator(
+                                color = Color.Blue,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
+                        Text(
+                            text = if (!uiState.availableNewCategories.any {
+                                    it.newCategory.equals(uiState.newCategoryLabel.trim(), ignoreCase = true)
+                                }) stringResource(R.string.alreadyInList) else stringResource(R.string.save),
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -646,6 +1224,10 @@ private fun CreateField(
             },
             label = stringResource(R.string.shareSomething),
             singleLine = false,
+            maxLines = 500,
+            keyboardOptions = KeyboardOptions.Default.copy(
+                imeAction = ImeAction.Done
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(AppDimens.dp_300)

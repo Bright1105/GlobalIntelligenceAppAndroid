@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import global.app.globalintelligence.RegistrationLogin
 import global.app.globalintelligence.Stories
+import global.app.globalintelligence.model.Comment
+import global.app.globalintelligence.model.Post
 import global.app.globalintelligence.model.UserBasicInfo
 import global.app.globalintelligence.model.UserContactInfo
 import global.app.globalintelligence.model.UserPreferences
@@ -14,8 +16,18 @@ import global.app.globalintelligence.model.UserProfile
 import global.app.globalintelligence.model.UserStats
 import global.app.globalintelligence.service.firebase.AccountService
 import global.app.globalintelligence.service.firebase.AuthResult
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.sign
@@ -48,7 +60,21 @@ data class RegistrationUiState(
     val deletingAccountError: String? = null,
 
     // google sign in
-    val googleSignLoading: Boolean = false
+    val googleSignLoading: Boolean = false,
+
+    // userPost
+    val isFetchingPosts: Boolean = false,
+    val postErrorMessage: String? = null,
+
+    /// liked post
+    val isFetchingLikedPost: Boolean = false,
+    val errorMessage: String? = null,
+
+    // comments
+    val fetchingComment: Boolean = false,
+    val currentUserProfilePic: String? = null,
+    val commentText: String = "",
+    val isCommenting: Boolean = false,
 )
 
 
@@ -67,6 +93,7 @@ class ProfileLoginRegistrationViewModel(
     private val accountService: AccountService
 ) : ViewModel() {
 
+
     private val _uiState = MutableStateFlow(RegistrationUiState())
     val uiState = _uiState.asStateFlow()
 
@@ -75,8 +102,7 @@ class ProfileLoginRegistrationViewModel(
 
     private val _selectedImageUri = MutableStateFlow<Uri?>(null)
     val selectedImageUri = _selectedImageUri
-
-
+    val currentUserId = accountService.currentUser?.uid ?: ""
 
     // Regex for Email Validation
     private val emailRegex = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\$".toRegex()
@@ -84,6 +110,98 @@ class ProfileLoginRegistrationViewModel(
     fun onImageSelected(uri: Uri?) {
         _selectedImageUri.value = uri
         _userUiState.update { it.copy(isProfileChanged = true) }
+    }
+
+
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val getLikedPosts: StateFlow<List<Post>> = accountService.getLikedPosts(currentUserId).map {
+        posts -> posts.filter { it.userId != currentUserId }
+    }.onStart { _uiState.update { it.copy(isFetchingLikedPost = true) } }
+        .onEach { _uiState.update { it.copy(isFetchingLikedPost = false) } }
+        .catch { e ->
+            _uiState.update { it.copy(
+                isFetchingLikedPost = false,
+                errorMessage = e.localizedMessage
+            ) }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userPosts: StateFlow<List<Post>> =  accountService.getUserPosts(currentUserId)
+        .onStart { _uiState.update { it.copy(isFetchingPosts = true) } }
+        .onEach { _uiState.update { it.copy(isFetchingPosts = false) } }
+        .catch { e ->
+            _uiState.update { it.copy(
+                isFetchingPosts = false,
+                postErrorMessage = e.localizedMessage
+            ) }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private var _currentPostId = MutableStateFlow<String?>(null)
+
+    fun setPostId(id: String) {
+        if (id == _currentPostId.value) return
+
+        if (id.isNotBlank()) {
+            _currentPostId.value = id
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val comments: StateFlow<List<Comment>> = _currentPostId
+        .filterNotNull()
+        .flatMapLatest { postId ->
+            accountService.getComments(postId)
+                .onStart { _uiState.update { it.copy(fetchingComment = true) } }
+                .onEach { _uiState.update { it.copy(fetchingComment = false) } }
+                .catch { e ->
+                    _uiState.update { it.copy(
+                        fetchingComment = false,
+                        errorMessage = e.localizedMessage
+                    ) }
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    fun toggleLike(postId: String) {
+        viewModelScope.launch { accountService.toggleLike(postId = postId) }
+    }
+
+
+    fun onCommentTextChanged(text: String) {
+        _uiState.update { it.copy(commentText = text) }
+    }
+
+    fun sendComment(postId: String) {
+        val text = uiState.value.commentText
+        if (text.isBlank()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCommenting = true) }
+            when (val result = accountService.addComment(postId, text, "")) {
+                is AuthResult.Success -> {
+                    _uiState.update { it.copy(commentText = "", isCommenting = false) }
+                }
+                is AuthResult.Error -> {
+                    _uiState.update { it.copy(errorMessage = result.message, isCommenting = false) }
+                }
+            }
+        }
     }
 
     fun getUserProfile(forceRefresh: Boolean = false) {
@@ -186,11 +304,17 @@ class ProfileLoginRegistrationViewModel(
 
     fun logOut(onLogoutComplete: () -> Unit) {
         viewModelScope.launch {
-            accountService.signOut()
-            _userUiState.update { UserInformation() }
-            _uiState.update { RegistrationUiState() }
+            when (val result = accountService.signOut()) {
+                is AuthResult.Success -> {
+                    _userUiState.update { UserInformation() }
+                    _uiState.update { RegistrationUiState() }
 
-            onLogoutComplete()
+                    onLogoutComplete()
+                }
+                is AuthResult.Error -> {
+
+                }
+            }
         }
     }
 
