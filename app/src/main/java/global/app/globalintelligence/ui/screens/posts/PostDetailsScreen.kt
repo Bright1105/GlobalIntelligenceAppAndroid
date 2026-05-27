@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +77,9 @@ fun PostDetails(
     val comments by viewModel.comments.collectAsStateWithLifecycle()
 
     val postById by viewModel.postById.collectAsStateWithLifecycle()
+
+    val topLevelComments = remember(comments) { comments.filter { it.parentCommentId.isNullOrEmpty() }}
+
 
     val milkWhite = Color(0xFFF0F2F5)
     Scaffold(
@@ -309,13 +313,67 @@ fun PostDetails(
                         EmptyPostsState(message = stringResource(R.string.no_comments_yet), "")
                     }
                 } else {
-                    items(comments, key = {it.commentId}) { comment ->
-                        PostCommentAndImage(
-                            commentPic = comment.userProfilePic,
-                            commentName = comment.userName,
-                            commentContent = comment.text,
-                            commentTime = formateTimeStamp(comment.timestamp)
+                    items(topLevelComments, key = {it.commentId}) { parent ->
+
+                        CommentItem(
+                            comment = parent,
+                            onReplyClick = { commentId, username ->
+                                viewModel.onReplyClicked(commentId = commentId, userName = username)
+                            },
+                            onLikeClick = { viewModel.toggleCommentLike(it)},
+                            currentUserId = viewModel.currentUserId,
+                            showReplyButton = true,
+                            onImageClick = { onProfileClicked(uiState.selectedImage) },
+                            isReplying = uiState.replyingToCommentId == parent.commentId,
+                            userComment = uiState.userReply,
+                            userCommentChanged = { viewModel.onUserReplyChanged(it) },
+                            onSendClicked = { commentId, username ->
+                                viewModel.sendReply(
+                                    postId = uiState.selectedPostId,
+                                    parentCommentId = commentId,
+                                    username = username
+                                )
+                            },
+                            isLoading = uiState.isLoading,
+                            onCancelReply = { viewModel.onCancelReply() },
+                            replyToUsername = parent.userName
                         )
+
+                        val replies = comments.filter { it.parentCommentId == parent.commentId }
+
+
+                        replies.forEach { reply ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(start = 48.dp)
+                            ) {
+                                CommentItem(
+                                    comment = reply,
+                                    onReplyClick = { commentId, username ->
+                                        viewModel.onReplyClicked(commentId = commentId, userName = username)
+                                    },
+                                    onLikeClick = { viewModel.toggleCommentLike(it)},
+                                    currentUserId = viewModel.currentUserId,
+                                    showReplyButton = false,
+                                    onImageClick = { onProfileClicked(uiState.selectedImage) },
+                                    isReplying = uiState.replyingToCommentId == reply.commentId,
+                                    userComment = uiState.userReply,
+                                    userCommentChanged = { viewModel.onUserReplyChanged(it) },
+                                    onSendClicked = { commentId, username ->
+                                        viewModel.sendReply(
+                                            postId = uiState.selectedPostId,
+                                            parentCommentId = commentId,
+                                            username = username
+                                        )
+                                    },
+                                    isLoading = uiState.isLoading,
+                                    onCancelReply = { viewModel.onCancelReply() },
+                                    replyToUsername = reply.userName,
+                                    imageSize = 35.dp,
+                                    startDp = 30.dp
+                                )
+                            }
+                        }
                     }
                 }
 

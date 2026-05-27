@@ -475,7 +475,8 @@ fun GlobalTextField(
     singleLine: Boolean = true,
     maxLines: Int = 1,
     isError: Boolean = false,
-    readOnly: Boolean = false
+    readOnly: Boolean = false,
+    shape: Shape = MaterialTheme.shapes.medium
 ) {
     OutlinedTextField(
         modifier = modifier
@@ -493,7 +494,7 @@ fun GlobalTextField(
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
-        shape = MaterialTheme.shapes.medium,
+        shape = shape,
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = Color.White,
             unfocusedContainerColor = Color.White,

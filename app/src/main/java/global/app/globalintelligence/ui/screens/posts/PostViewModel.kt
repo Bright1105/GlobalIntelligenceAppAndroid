@@ -55,7 +55,10 @@ data class PostUiState(
     // replay
     val replyingToCommentId: String? = null,
     val replyingToUsername: String? = null,
-    val userReply: String = ""
+    val userReply: String = "",
+
+    val selectedImage: String = "",
+    val selectedPostId: String = ""
 )
 
 
@@ -218,8 +221,19 @@ class PostViewModel(
         _uiState.update { it.copy(commentText = text) }
     }
 
+    fun toggleCommentLike(commentId: String) {
+        viewModelScope.launch { accountService.toggleCommentLike(commentId) }
+    }
+
     fun toggleLike(postId: String) {
         viewModelScope.launch { accountService.toggleLike(postId = postId) }
+    }
+
+
+    fun setPostIdAndImage(postId: String, image: String) {
+        if (_uiState.value.selectedPostId == postId) return
+
+        _uiState.update { it.copy(selectedPostId = postId, selectedImage = image) }
     }
 
     fun sendComment(postId: String) {

@@ -389,6 +389,7 @@ fun ProfileScreen(
                                                 viewModel.toggleLike(post.postId)
                                             },
                                             onCommentsClicked = {
+                                                selectedPostId = post.postId
                                                 viewModel.setPostId(post.postId)
                                                 selectedPostImage = post.userId
                                                 showBottomSheet = true
@@ -427,6 +428,7 @@ fun ProfileScreen(
                                                 viewModel.toggleLike(post.postId)
                                             },
                                             onCommentsClicked = {
+                                                selectedPostId = post.postId
                                                 viewModel.setPostId(post.postId)
                                                 selectedPostImage = post.userId
                                                 showBottomSheet = true
@@ -464,14 +466,22 @@ fun ProfileScreen(
                 onSendClicked = { viewModel.sendComment(selectedPostId) },
                 isLoading = uiState.isCommenting,
                 onImageClick = { onProfileClicked(selectedPostImage) },
-                onLikeClicked = {},
-                currentUserId = "",
-                onSendReplyClick = TODO(),
-                replyingToCommentId = TODO(),
-                onReplyClicked = TODO(),
-                userReply = TODO(),
-                userReplyChanged = TODO(),
-                onCancelReply = TODO()
+                onLikeClicked = { viewModel.toggleCommentLike(it) },
+                currentUserId = viewModel.currentUserId,
+                onSendReplyClick = { commentId, username ->
+                    viewModel.sendReply(
+                        postId = selectedPostId,
+                        parentCommentId = commentId,
+                        username = username
+                    )
+                },
+                replyingToCommentId = uiState.replyingToCommentId ?: "",
+                onReplyClicked = { commentId, username ->
+                    viewModel.onReplyClicked(commentId = commentId, userName = username)
+                },
+                userReply = uiState.userReply,
+                userReplyChanged = { viewModel.onUserReplyChanged(it) },
+                onCancelReply = { viewModel.onCancelReply() }
             )
         }
     }

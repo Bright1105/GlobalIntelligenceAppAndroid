@@ -96,6 +96,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -266,6 +267,7 @@ fun PostScreen(
                                     PostCard(
                                         posts = post,
                                         onPostClicked = {
+                                            viewModel.setPostIdAndImage(post.postId, post.userId)
                                             onPostClicked(post.postId, post.userId)
                                         },
                                         onProfileClicked = { onProfileClicked(post.userId) },
@@ -308,7 +310,7 @@ fun PostScreen(
                 onSendClicked = { viewModel.sendComment(selectedPostId) },
                 isLoading = uiState.isCommenting,
                 onImageClick = { onProfileClicked(selectedPostImage) },
-                onLikeClicked = {},
+                onLikeClicked = { viewModel.toggleCommentLike(it)},
                 currentUserId = viewModel.currentUserId,
                 onSendReplyClick = { commentId, username ->
                     viewModel.sendReply(
@@ -423,7 +425,6 @@ fun PostCommentSheet(
                             onLikeClick = onLikeClicked,
                             currentUserId = currentUserId,
                             showReplyButton = true,
-                            isRely = replyingToCommentId == parent.commentId,
                             onImageClick = onImageClick,
                             isReplying = replyingToCommentId == parent.commentId,
                             userComment = userReply,
@@ -435,23 +436,31 @@ fun PostCommentSheet(
                         )
 
                         val replies = comments.filter { it.parentCommentId == parent.commentId }
+
+
                         replies.forEach { reply ->
-                            CommentItem(
-                                comment = reply,
-                                onReplyClick = onReplyClicked,
-                                onLikeClick = onLikeClicked,
-                                currentUserId = currentUserId,
-                                isRely = replyingToCommentId == reply.commentId,
-                                showReplyButton = true,
-                                onImageClick = onImageClick,
-                                isReplying = replyingToCommentId == reply.commentId,
-                                userComment = userComment,
-                                userCommentChanged = userCommentChanged,
-                                onSendClicked = onSendReplyClick,
-                                isLoading = isLoading,
-                                onCancelReply = onCancelReply,
-                                replyToUsername = reply.userName
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(start = 48.dp)
+                            ) {
+                                CommentItem(
+                                    comment = reply,
+                                    onReplyClick = onReplyClicked,
+                                    onLikeClick = onLikeClicked,
+                                    currentUserId = currentUserId,
+                                    showReplyButton = false,
+                                    onImageClick = onImageClick,
+                                    isReplying = replyingToCommentId == reply.commentId,
+                                    userComment = userComment,
+                                    userCommentChanged = userCommentChanged,
+                                    onSendClicked = onSendReplyClick,
+                                    isLoading = isLoading,
+                                    onCancelReply = onCancelReply,
+                                    replyToUsername = reply.userName,
+                                    imageSize = 35.dp,
+                                    startDp = 30.dp
+                                )
+                            }
                         }
                     }
                 }
@@ -482,7 +491,6 @@ fun CommentItem(
     onReplyClick: (String, String) -> Unit,
     onLikeClick: (String) -> Unit,
     currentUserId: String,
-    isRely: Boolean,
     showReplyButton: Boolean,
     onImageClick: () -> Unit,
     isReplying: Boolean,
@@ -491,13 +499,15 @@ fun CommentItem(
     onSendClicked: (String, String) -> Unit,
     isLoading: Boolean,
     onCancelReply: () -> Unit,
-    replyToUsername: String
+    replyToUsername: String,
+    imageSize: Dp = 48.dp,
+    startDp: Dp = 12.dp
 ) {
     val liked = comment.likedBy.contains(currentUserId)
     val milkWhite = Color(0xFFF0F2F5)
     Row(
         modifier = Modifier
-            .padding(start = 12.dp, top = 8.dp, end = 12.dp)
+            .padding(start = startDp, top = 8.dp, end = 12.dp)
             .fillMaxWidth()
     ) {
         AsyncImage(
@@ -506,7 +516,7 @@ fun CommentItem(
             placeholder = painterResource(R.drawable.loading),
             error = painterResource(R.drawable.networkerror),
             contentScale = ContentScale.Crop,
-            modifier = Modifier.size(40.dp).clip(CircleShape).clickable { onImageClick() }
+            modifier = Modifier.size(imageSize).clip(CircleShape).clickable { onImageClick() }
         )
         Spacer(Modifier.width(8.dp))
         Column {
@@ -548,14 +558,18 @@ fun CommentItem(
             if (isReplying) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).padding(start = 48.dp)
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).padding(start = 30.dp)
                 ) {
                     GlobalTextField(
                         value = userComment,
                         onValueChange = userCommentChanged,
                         label = "Reply to $replyToUsername...",
-                        modifier = Modifier.weight(1f).height(50.dp),
+                        modifier = Modifier.weight(1f).height(80.dp),
                         singleLine = true,
+                        shape = MaterialTheme.shapes.extraLarge,
+                        keyboardActions = KeyboardActions(
+                            onSend = { onSendClicked(comment.commentId, comment.userName) }
+                        )
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     IconButton(

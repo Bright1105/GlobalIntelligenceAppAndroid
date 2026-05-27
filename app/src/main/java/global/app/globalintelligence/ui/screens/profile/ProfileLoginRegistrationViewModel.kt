@@ -75,6 +75,11 @@ data class RegistrationUiState(
     val currentUserProfilePic: String? = null,
     val commentText: String = "",
     val isCommenting: Boolean = false,
+
+    // replay
+    val replyingToCommentId: String? = null,
+    val replyingToUsername: String? = null,
+    val userReply: String = ""
 )
 
 
@@ -187,6 +192,48 @@ class ProfileLoginRegistrationViewModel(
         _uiState.update { it.copy(commentText = text) }
     }
 
+    fun onCancelReply() {
+        _uiState.update { it.copy(replyingToCommentId = null, replyingToUsername = null) }
+    }
+
+    fun toggleCommentLike(commentId: String) {
+        viewModelScope.launch { accountService.toggleCommentLike(commentId) }
+    }
+    fun sendReply(postId: String, parentCommentId: String, username: String) {
+        val text = uiState.value.userReply
+        if (text.isBlank()) return
+
+        val finalText = "@$username --> $text"
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCommenting = true) }
+
+            when (val result = accountService.addComment(postId, finalText, parentCommentId)) {
+                is AuthResult.Success -> {
+                    _uiState.update { it.copy(
+                        userReply = "",
+                        isCommenting = false,
+                        replyingToCommentId = null,
+                        replyingToUsername = null
+                    )}
+                }
+                is AuthResult.Error -> {
+                    _uiState.update { it.copy(errorMessage = result.message, isCommenting = false) }
+                }
+            }
+        }
+    }
+
+    fun onReplyClicked(commentId: String, userName: String) {
+        if (_uiState.value.replyingToCommentId == commentId) {
+            onCancelReply()
+        }
+        _uiState.update { it.copy(replyingToCommentId = commentId, replyingToUsername = userName) }
+    }
+
+    fun onUserReplyChanged(text: String) {
+        _uiState.update { it.copy(userReply = text) }
+    }
     fun sendComment(postId: String) {
         val text = uiState.value.commentText
         if (text.isBlank()) return

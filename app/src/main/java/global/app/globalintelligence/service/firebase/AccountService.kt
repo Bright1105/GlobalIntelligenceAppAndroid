@@ -329,8 +329,32 @@ class AccountServiceImpl(
     }
 
     override suspend fun toggleCommentLike(commentId: String): AuthResult {
-        TODO("Not yet implemented")
+        val userId = currentUser?.uid ?: return AuthResult.Error("Login required")
+        val commentRef = firestore.collection(COMMENTS).document(commentId)
+
+        return try {
+            firestore.runTransaction { transaction ->
+                val snapshot = transaction.get(commentRef)
+                if (!snapshot.exists()) throw Exception("Comment not found")
+
+                val likedBy = snapshot.get("likedBy") as? List<String> ?: emptyList()
+
+                if (likedBy.contains(userId)) {
+                    // Unlike logic
+                    transaction.update(commentRef, "likedBy", likedBy - userId)
+                    transaction.update(commentRef, "likesCount", (likedBy.size - 1).coerceAtLeast(0))
+                } else {
+                    // Like logic
+                    transaction.update(commentRef, "likedBy", likedBy + userId)
+                    transaction.update(commentRef, "likesCount", likedBy.size + 1)
+                }
+            }.await()
+            AuthResult.Success
+        } catch (e: Exception) {
+            AuthResult.Error(e.localizedMessage ?: "Failed to update comment like")
+        }
     }
+
 
     override suspend fun toggleLike(postId: String): AuthResult {
         val userId = currentUser?.uid ?: return AuthResult.Error("Login required")
