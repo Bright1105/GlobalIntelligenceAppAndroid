@@ -3,26 +3,33 @@ package global.app.globalintelligence.ui.screens.profile
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.firestore.DocumentSnapshot
 import global.app.globalintelligence.RegistrationLogin
 import global.app.globalintelligence.Stories
 import global.app.globalintelligence.model.Comment
+import global.app.globalintelligence.model.FollowerItem
 import global.app.globalintelligence.model.Post
 import global.app.globalintelligence.model.UserBasicInfo
 import global.app.globalintelligence.model.UserContactInfo
 import global.app.globalintelligence.model.UserPreferences
 import global.app.globalintelligence.model.UserProfile
 import global.app.globalintelligence.model.UserStats
+import global.app.globalintelligence.pagination.DefaultPaginator
+import global.app.globalintelligence.pagination.PaginationState
 import global.app.globalintelligence.service.firebase.AccountService
 import global.app.globalintelligence.service.firebase.AuthResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -30,6 +37,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.collections.plus
 import kotlin.math.sign
 
 
@@ -79,7 +87,10 @@ data class RegistrationUiState(
     // replay
     val replyingToCommentId: String? = null,
     val replyingToUsername: String? = null,
-    val userReply: String = ""
+    val userReply: String = "",
+
+
+    val friendsCount: Int = 0
 )
 
 
@@ -117,41 +128,115 @@ class ProfileLoginRegistrationViewModel(
         _userUiState.update { it.copy(isProfileChanged = true) }
     }
 
+    var userPostState = mutableStateOf(PaginationState<Post>())
+        private set
+
+    var userLikedPostState = mutableStateOf(PaginationState<Post>())
+        private set
+
+    var commentState = mutableStateOf(PaginationState<Comment>())
+        private set
 
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val getLikedPosts: StateFlow<List<Post>> = accountService.getLikedPosts(currentUserId).map {
-        posts -> posts.filter { it.userId != currentUserId }
-    }.onStart { _uiState.update { it.copy(isFetchingLikedPost = true) } }
-        .onEach { _uiState.update { it.copy(isFetchingLikedPost = false) } }
-        .catch { e ->
-            _uiState.update { it.copy(
-                isFetchingLikedPost = false,
-                errorMessage = e.localizedMessage
-            ) }
+    var friendState = mutableStateOf(PaginationState<FollowerItem>())
+        private set
+
+    private val friendPaginator = DefaultPaginator(
+        initialKey = null as DocumentSnapshot?,
+        onLoadUpdated = { loading, initial ->
+            friendState.value = friendState.value.copy(isLoading = loading, isInitialLoading = initial)
+        },
+        onRequest = { lastDoc ->
+            accountService.getFriends(pageSize = 20, lastDocument = lastDoc)
+        },
+        getNextKey = { it.lastOrNull()?.second },
+        onError = { friendState.value = friendState.value.copy(error = it?.localizedMessage) },
+        onSuccess = { newFriends, _ ->
+            friendState.value = friendState.value.copy(
+                items = friendState.value.items + newFriends.map { it.first },
+                endReached = newFriends.isEmpty()
+            )
         }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+    )
 
+    init {
+        viewModelScope.launch {
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val userPosts: StateFlow<List<Post>> =  accountService.getUserPosts(currentUserId)
-        .onStart { _uiState.update { it.copy(isFetchingPosts = true) } }
-        .onEach { _uiState.update { it.copy(isFetchingPosts = false) } }
-        .catch { e ->
-            _uiState.update { it.copy(
-                isFetchingPosts = false,
-                postErrorMessage = e.localizedMessage
-            ) }
+            if (currentUserId.isNotBlank()) {
+                try {
+                    val totalFriends = accountService.getFriendsCount(currentUserId)
+                    _uiState.update { it.copy(
+                        friendsCount = totalFriends
+                    ) }
+                } catch (e: Exception) {
+                    // 3. Optional: Handle error state
+                }
+            }
         }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+    }
+
+    fun loadFriends(isRefresh: Boolean = false) {
+        if (isRefresh) {
+            friendPaginator.reset()
+
+            friendState.value = PaginationState()
+        }
+        viewModelScope.launch { friendPaginator.loadNextItems() }
+    }
+
+    private val userLikedPostPaginator = DefaultPaginator(
+        initialKey = null as DocumentSnapshot?,
+        onLoadUpdated = { isLoading, isInitial ->
+            userLikedPostState.value = userLikedPostState.value.copy(isLoading = isLoading, isInitialLoading = isInitial)},
+        onRequest = { lastDoc ->
+            val userId = currentUserId
+            if (userId.isBlank()) {
+                Result.success(emptyList())
+            } else {
+                accountService.getLikedPosts(
+                    userId = userId,
+                    pageSize = 10,
+                    lastDocument = lastDoc
+                ).map { posts -> posts.filter { it.first.userId != currentUserId } }
+            }
+        },
+        getNextKey = { results -> results.lastOrNull()?.second },
+        onError = { userLikedPostState.value = userLikedPostState.value.copy(error = it?.localizedMessage) },
+        onSuccess = { newPairs, _ ->
+            userLikedPostState.value = userLikedPostState.value.copy(
+                items = userLikedPostState.value.items + newPairs.map { it.first },
+                endReached = newPairs.isEmpty(),
+                error = null
+            )
+        }
+    )
+
+    private val userPostPaginator = DefaultPaginator(
+        initialKey = null as DocumentSnapshot?,
+        onLoadUpdated = { isLoading, isInitial ->
+            userPostState.value = userPostState.value.copy(isLoading = isLoading, isInitialLoading = isInitial)},
+        onRequest = { lastDoc ->
+            val userId = currentUserId
+            if (userId.isBlank()) {
+                Result.success(emptyList())
+            } else {
+                accountService.getUserPostsPaginated(
+                    userId = userId,
+                    pageSize = 10,
+                    lastDocument = lastDoc
+                )
+            }
+        },
+        getNextKey = { results -> results.lastOrNull()?.second },
+        onError = { userPostState.value = userPostState.value.copy(error = it?.localizedMessage) },
+        onSuccess = { newPairs, _ ->
+            userPostState.value = userPostState.value.copy(
+                items = userPostState.value.items + newPairs.map { it.first },
+                endReached = newPairs.isEmpty(),
+                error = null
+            )
+        }
+    )
 
     private var _currentPostId = MutableStateFlow<String?>(null)
 
@@ -160,31 +245,105 @@ class ProfileLoginRegistrationViewModel(
 
         if (id.isNotBlank()) {
             _currentPostId.value = id
+
+            commentState.value = PaginationState()
+            commentPaginator.reset()
+
+            loadNextComment()
         }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val comments: StateFlow<List<Comment>> = _currentPostId
-        .filterNotNull()
-        .flatMapLatest { postId ->
-            accountService.getComments(postId)
-                .onStart { _uiState.update { it.copy(fetchingComment = true) } }
-                .onEach { _uiState.update { it.copy(fetchingComment = false) } }
-                .catch { e ->
-                    _uiState.update { it.copy(
-                        fetchingComment = false,
-                        errorMessage = e.localizedMessage
-                    ) }
-                }
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
+    private fun updateLocalPost(postId: String, update: (Post) -> Post) {
+        userPostState.value = userPostState.value.copy(
+            items = userPostState.value.items.map { if (it.postId == postId) update(it) else it }
         )
 
+        userLikedPostState.value = userLikedPostState.value.copy(
+            items = userLikedPostState.value.items.map { if (it.postId == postId) update(it) else it }
+        )
+    }
+
+    private fun updateLocalComment(commentId: String, update: (Comment) -> Comment) {
+        commentState.value = commentState.value.copy(
+            items = commentState.value.items.map { if (it.commentId == commentId) update(it) else it }
+        )
+    }
+
+    fun loadNextUserPost() {
+        if (userPostState.value.items.isNotEmpty() && !userPostPaginator.isMakingRequest) return
+        viewModelScope.launch {
+            userPostPaginator.loadNextItems()
+        }
+    }
+
+    fun loadNextUserLikedPost() {
+        if (userLikedPostState.value.items.isNotEmpty() && !userLikedPostPaginator.isMakingRequest) return
+        viewModelScope.launch {
+            userLikedPostPaginator.loadNextItems()
+        }
+    }
+
+    fun loadNextComment() {
+        viewModelScope.launch {
+            commentPaginator.loadNextItems()
+        }
+    }
+
+    private val commentPaginator = DefaultPaginator(
+        initialKey = null as DocumentSnapshot?,
+        onLoadUpdated = { isLoading, isInitial ->
+            commentState.value = commentState.value.copy(isLoading = isLoading, isInitialLoading = isInitial)},
+        onRequest = { lastDoc ->
+            val commentPostId = _currentPostId.value
+            if (commentPostId.isNullOrBlank()) {
+                Result.success(emptyList())
+            } else {
+                accountService.getCommentPaginated(
+                    postId = commentPostId,
+                    pageSize = 10,
+                    lastDocument = lastDoc
+                )
+            }
+        },
+        getNextKey = { results -> results.lastOrNull()?.second },
+        onError = { commentState.value = commentState.value.copy(error = it?.localizedMessage) },
+        onSuccess = { newPairs, _ ->
+            commentState.value = commentState.value.copy(
+                items = commentState.value.items + newPairs.map { it.first },
+                endReached = newPairs.isEmpty(),
+                error = null
+            )
+        }
+    )
+
+    init {
+        loadNextUserPost()
+        loadNextUserLikedPost()
+    }
+
     fun toggleLike(postId: String) {
-        viewModelScope.launch { accountService.toggleLike(postId = postId) }
+        val userId = currentUserId
+
+        updateLocalPost(postId) { post ->
+            val isLiked = post.likedBy.contains(userId)
+            post.copy(
+                likedBy = if (isLiked) post.likedBy - userId else post.likedBy + userId,
+                likesCount = if (isLiked) (post.likesCount - 1).coerceAtLeast(0) else post.likesCount + 1
+            )
+        }
+        viewModelScope.launch {
+            val result = accountService.toggleLike(postId = postId)
+            if (result is AuthResult.Error) {
+                updateLocalPost(postId) { post ->
+                    val isLiked = post.likedBy.contains(userId)
+                    post.copy(
+                        likedBy = if (isLiked) post.likedBy - userId else post.likedBy + userId,
+                        likesCount = if (isLiked) (post.likesCount - 1).coerceAtLeast(0) else post.likesCount + 1
+                    )
+                }
+                _uiState.update { it.copy(errorMessage = result.message) }
+            }
+        }
     }
 
 
@@ -197,7 +356,29 @@ class ProfileLoginRegistrationViewModel(
     }
 
     fun toggleCommentLike(commentId: String) {
-        viewModelScope.launch { accountService.toggleCommentLike(commentId) }
+        val userId = currentUserId
+
+        updateLocalComment(commentId) { post ->
+            val isLiked = post.likedBy.contains(userId)
+            post.copy(
+                likedBy = if (isLiked) post.likedBy - userId else post.likedBy + userId,
+                likesCount = if (isLiked) (post.likesCount - 1).coerceAtLeast(0) else post.likesCount + 1
+            )
+        }
+        viewModelScope.launch {
+            val result = accountService.toggleCommentLike(commentId)
+
+            if (result is AuthResult.Error) {
+                updateLocalComment(commentId) { post ->
+                    val isLiked = post.likedBy.contains(userId)
+                    post.copy(
+                        likedBy = if (isLiked) post.likedBy - userId else post.likedBy + userId,
+                        likesCount = if (isLiked) (post.likesCount - 1).coerceAtLeast(0) else post.likesCount + 1
+                    )
+                }
+                _uiState.update { it.copy(errorMessage = result.message) }
+            }
+        }
     }
     fun sendReply(postId: String, parentCommentId: String, username: String) {
         val text = uiState.value.userReply
@@ -210,6 +391,20 @@ class ProfileLoginRegistrationViewModel(
 
             when (val result = accountService.addComment(postId, finalText, parentCommentId)) {
                 is AuthResult.Success -> {
+                    updateLocalPost(postId) { it.copy(commentsCount = it.commentsCount + 1)}
+
+                    val newComment = Comment(
+                        commentId = "temp_${System.currentTimeMillis()}",
+                        postId = postId,
+                        userId = currentUserId,
+                        userName = _userUiState.value.info.username,
+                        userProfilePic = _userUiState.value.info.profileImageUri,
+                        text = text,
+                        timestamp = System.currentTimeMillis()
+                    )
+                    commentState.value = commentState.value.copy(
+                        items = listOf(newComment) + commentState.value.items
+                    )
                     _uiState.update { it.copy(
                         userReply = "",
                         isCommenting = false,
@@ -242,12 +437,45 @@ class ProfileLoginRegistrationViewModel(
             _uiState.update { it.copy(isCommenting = true) }
             when (val result = accountService.addComment(postId, text, "")) {
                 is AuthResult.Success -> {
+                    updateLocalPost(postId) { it.copy(commentsCount = it.commentsCount + 1)}
+
+                    val newComment = Comment(
+                        commentId = "temp_${System.currentTimeMillis()}",
+                        postId = postId,
+                        userId = currentUserId,
+                        userName = _userUiState.value.info.username,
+                        userProfilePic = _userUiState.value.info.profileImageUri,
+                        text = text,
+                        timestamp = System.currentTimeMillis()
+                    )
+                    commentState.value = commentState.value.copy(
+                        items = listOf(newComment) + commentState.value.items
+                    )
                     _uiState.update { it.copy(commentText = "", isCommenting = false) }
                 }
                 is AuthResult.Error -> {
                     _uiState.update { it.copy(errorMessage = result.message, isCommenting = false) }
                 }
             }
+        }
+    }
+
+
+    init {
+        viewModelScope.launch {
+            accountService.getUserProfileFlow()
+                .catch { e ->
+                    _userUiState.update { it.copy(isLoading = false) }
+                }
+                .collect { profile ->
+                    _userUiState.update { it.copy(
+                        info = profile.info,
+                        contact = profile.contact,
+                        preference = profile.preferences,
+                        stats = profile.stats,
+                        isLoading = false
+                    ) }
+                }
         }
     }
 
@@ -260,7 +488,7 @@ class ProfileLoginRegistrationViewModel(
         _userUiState.update { it.copy(isLoading = true) }
         viewModelScope.launch {
             try {
-                val profile = accountService.getUserProfile()
+                val profile = accountService.getUserProfileFlow().first()
                 _userUiState.update { it.copy(
                     info = profile.info,
                     contact = profile.contact,

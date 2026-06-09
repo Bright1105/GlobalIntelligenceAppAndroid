@@ -16,61 +16,60 @@ sealed class ApiResult<out T> {
 
 suspend inline fun <reified  T> safeApiCall(
     crossinline request: suspend () -> HttpResponse
-) : ApiResult<T> =
+) : Result<T> =
     try {
         val response = request()
         if (response.status.value in 200..299) {
-            ApiResult.Success(response.body())
+            Result.success(response.body())
         } else {
-            ApiResult.Error(response.bodyAsText(), response.status.value)
+            Result.failure(Exception(response.bodyAsText()))
         }
     } catch (e: Exception) {
-        ApiResult.Error(e.message)
+        Result.failure(e)
     }
 
 
 interface NewsInterface {
-    suspend fun getNews(index: Int): ApiResult<List<NewsArticle>>
+    suspend fun getNews(index: Int, page: String? = null): Result<List<Pair<NewsArticle, String?>>>
 }
 
 private const val apikey = "apikey=pub_015a6267eca54e61964447f0948e86f7"
 class NewsService : NewsInterface {
-    override suspend fun getNews(index: Int): ApiResult<List<NewsArticle>> {
-        val result: ApiResult<NewsData> = safeApiCall {
+    override suspend fun getNews(index: Int, page: String?): Result<List<Pair<NewsArticle, String?>>> {
+        val result: Result<NewsData> = safeApiCall {
+            val pageParam = if (page != null) "&page=$page" else ""
             when (index) {
                 0 -> {
-                    KtorNetworkClient.http.get("https://newsdata.io/api/1/latest?$apikey")
+                    KtorNetworkClient.http.get("https://newsdata.io/api/1/latest?$apikey$pageParam")
                 }
                 1 -> {
-                    KtorNetworkClient.http.get("https://newsdata.io/api/1/crypto?$apikey")
+                    KtorNetworkClient.http.get("https://newsdata.io/api/1/crypto?$apikey$pageParam")
                 }
                 2 -> {
-                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=entertainment")
+                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=entertainment$pageParam")
                 }
                 3 -> {
-                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=sports")
+                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=sports$pageParam")
 
                 }
                 4 -> {
-                    KtorNetworkClient.http.get("https://newsdata.io/api/1/market?$apikey")
+                    KtorNetworkClient.http.get("https://newsdata.io/api/1/market?$apikey$pageParam")
                 }
                 5 -> {
-                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=technology")
+                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=technology$pageParam")
                 }
                 6 -> {
-                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=science")
+                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=science$pageParam")
                 }
                 else -> {
-                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=health")
+                    KtorNetworkClient.http.get("https://newsdata.io/api/1/sources?$apikey&category=health$pageParam")
                 }
             }
         }
-        return when (result) {
-            is ApiResult.Success -> {
-                val domainList = result.data.results.toDomainList()
-                ApiResult.Success(domainList)
-            }
-            is ApiResult.Error -> ApiResult.Error(result.message, result.code)
+
+        return result.map { newsData ->
+            val nextPageToken = newsData.nextPage
+            newsData.results.toDomainList().map { it to nextPageToken }
         }
     }
 }

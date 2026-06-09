@@ -10,6 +10,7 @@ import global.app.globalintelligence.R
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +30,12 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,6 +65,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +94,7 @@ import global.app.globalintelligence.ui.screens.posts.EmptyPostsState
 import global.app.globalintelligence.ui.screens.posts.PostCard
 import global.app.globalintelligence.ui.screens.posts.PostCommentSheet
 import global.app.globalintelligence.ui.screens.posts.PostTab
+import global.app.globalintelligence.ui.screens.posts.ProfileStatItem
 import global.app.globalintelligence.ui.theme.AppDimens
 import global.app.globalintelligence.ui.theme.gradient
 import kotlinx.coroutines.delay
@@ -113,13 +118,14 @@ fun ProfileScreen(
     onLogoutClicked: () -> Unit,
     onPostClicked: (String, String) -> Unit,
     onProfileClicked: (String) -> Unit,
+    navigateToFollow: (Boolean) -> Unit,
+    navigateToFriends: () -> Unit,
     viewModel: ProfileLoginRegistrationViewModel = viewModel(factory = AppViewModelProvider.Factory)
 ) {
     val sheetState = rememberModalBottomSheetState()
     var showBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectedPostImage by rememberSaveable { mutableStateOf("") }
     var selectedPostId by rememberSaveable { mutableStateOf("") }
-    val comments by viewModel.comments.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val userUiState by viewModel.userUiState.collectAsStateWithLifecycle()
@@ -140,10 +146,54 @@ fun ProfileScreen(
         viewModel.onImageSelected(uri)
     }
 
-    val dateJoined = formatTimestamp(basicInfo.dateJoined)
-    LaunchedEffect(Unit) {
-        viewModel.getUserProfile()
+    LaunchedEffect(selectedTab, viewModel.currentUserId) {
+        if (viewModel.currentUserId.isNotBlank()) {
+            when (selectedTab) {
+                0 -> { viewModel.loadNextUserPost() }
+                1 -> { viewModel.loadNextUserLikedPost() }
+            }
+        }
     }
+
+
+    val userPostState = viewModel.userPostState.value
+    val userLikedPostState = viewModel.userLikedPostState.value
+
+    val lazyStaggeredGridState = rememberLazyStaggeredGridState()
+    val shouldLoadMoreUserPost = remember {
+        derivedStateOf {
+            val totalItems = lazyStaggeredGridState.layoutInfo.totalItemsCount
+            val lastVisibleItem = lazyStaggeredGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisibleItem >= totalItems - 2 && totalItems > 0
+        }
+    }
+
+    val commentState = viewModel.commentState.value
+    val lazyListState = rememberLazyListState()
+
+    LaunchedEffect(shouldLoadMoreUserPost.value) {
+        if (shouldLoadMoreUserPost.value && !userPostState.isLoading && !userPostState.endReached) {
+            viewModel.loadNextUserPost()
+        }
+    }
+
+    val shouldLoadMoreComment = remember {
+        derivedStateOf {
+            val totalItems = lazyListState.layoutInfo.totalItemsCount
+            val lastVisibleItem = lazyListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisibleItem >= totalItems - 2 && totalItems > 0
+        }
+    }
+
+    LaunchedEffect(shouldLoadMoreComment.value) {
+        if (shouldLoadMoreComment.value && !commentState.isLoading && !commentState.endReached) {
+            viewModel.loadNextComment()
+        }
+    }
+
+
+    val dateJoined = formatTimestamp(basicInfo.dateJoined)
+
 
     LaunchedEffect(uiState.updatePasswordErrorMessage) {
         uiState.updatePasswordErrorMessage?.let { error ->
@@ -153,9 +203,10 @@ fun ProfileScreen(
 
     var isRefreshing by remember { mutableStateOf(false) }
 
-    val userPosts by viewModel.userPosts.collectAsStateWithLifecycle()
-    val likedPosts by viewModel.getLikedPosts.collectAsStateWithLifecycle()
     val currentUser = viewModel.currentUserId
+
+    val friendState = viewModel.friendState.value
+
 
     if (deleteAccount) {
         GlobalAlert(
@@ -264,6 +315,7 @@ fun ProfileScreen(
                     }
 
                     LazyVerticalStaggeredGrid (
+                        state = lazyStaggeredGridState,
                         columns = StaggeredGridCells.Adaptive(AppDimens.dp_250),
                         horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
                         verticalItemSpacing = AppDimens.paddingSmall,
@@ -329,15 +381,18 @@ fun ProfileScreen(
                                     Spacer(Modifier.height(20.dp))
                                 } else {
                                     ProfileNameAndInfo(
-                                        userName = basicInfo.fullName.capitalizeWords(),
+                                        userName = basicInfo.fullName,
                                         username = basicInfo.username,
                                         userBio = basicInfo.bio,
                                         dateJoined = dateJoined,
                                         userLocation = contact.location,
                                         userWebsite = contact.website,
-                                        numberPost = userPosts.size,
+                                        numberPost = userPostState.items.size,
                                         numberOfFollowers = userUiState.stats.followersCount,
-                                        numberOfFollowing = userUiState.stats.followingCount
+                                        numberOfFollowing = userUiState.stats.followingCount,
+                                        numberOfFriends = uiState.friendsCount,
+                                        navigateToFollow = navigateToFollow,
+                                        navigateToFriends = navigateToFriends
                                     )
                                     Spacer(Modifier.height(AppDimens.paddingMedium))
                                     HorizontalDivider(
@@ -374,77 +429,90 @@ fun ProfileScreen(
                             }
                         }
 
-                        when (selectedTab) {
-                            0 -> {
-                                if (userPosts.isEmpty()) {
-                                    item { EmptyPostsState(category = ProfileTabs.entries[selectedTab].title) }
-                                } else {
-                                    items(userPosts, key = {it.postId} ) { post ->
-                                        PostCard(
-                                            posts = post,
-                                            onPostClicked = { onPostClicked(post.postId, post.userId) },
-                                            onProfileClicked = {},
-                                            currentId = currentUser,
-                                            onLikesClicked = {
-                                                viewModel.toggleLike(post.postId)
-                                            },
-                                            onCommentsClicked = {
-                                                selectedPostId = post.postId
-                                                viewModel.setPostId(post.postId)
-                                                selectedPostImage = post.userId
-                                                showBottomSheet = true
-                                            },
-                                            onRepostsClicked = {}
-                                        )
-                                    }
-                                }
-
-                                if (uiState.isFetchingPosts) {
-                                    item {
-                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier,
-                                                color = Color.Blue
+                        if (!isSettings) {
+                            when (selectedTab) {
+                                0 -> {
+                                    if (userPostState.items.isEmpty()) {
+                                        item { EmptyPostsState(category = ProfileTabs.entries[selectedTab].title) }
+                                    } else {
+                                        items(userPostState.items, key = {it.postId} ) { post ->
+                                            PostCard(
+                                                posts = post,
+                                                onPostClicked = { onPostClicked(post.postId, post.userId) },
+                                                onProfileClicked = {},
+                                                currentId = currentUser,
+                                                onLikesClicked = {
+                                                    viewModel.toggleLike(post.postId)
+                                                },
+                                                onCommentsClicked = {
+                                                    selectedPostId = post.postId
+                                                    viewModel.setPostId(post.postId)
+                                                    selectedPostImage = post.userId
+                                                    showBottomSheet = true
+                                                },
+                                                onRepostsClicked = {}
                                             )
                                         }
                                     }
-                                }
-                            }
 
-                            1 -> {
-                                if (likedPosts.isEmpty()) {
-                                    item { EmptyPostsState(category = ProfileTabs.entries[selectedTab].title) }
-                                } else {
-                                    items(likedPosts, key = {it.postId} ) { post ->
-                                        PostCard(
-                                            posts = post,
-                                            onPostClicked = { onPostClicked(post.postId, post.userId) },
-                                            onProfileClicked = {
-                                                onProfileClicked(post.userId)
+                                    if (userPostState.isLoading) {
+                                        item(span = StaggeredGridItemSpan.FullLine) {
+                                            CircularProgressIndicator(modifier = Modifier.padding(16.dp), color = Color.Blue)
+                                        }
+                                    }
 
-                                            },
-                                            currentId = currentUser,
-                                            onLikesClicked = {
-                                                viewModel.toggleLike(post.postId)
-                                            },
-                                            onCommentsClicked = {
-                                                selectedPostId = post.postId
-                                                viewModel.setPostId(post.postId)
-                                                selectedPostImage = post.userId
-                                                showBottomSheet = true
-                                            },
-                                            onRepostsClicked = {}
-                                        )
+                                    if (userPostState.isInitialLoading) {
+                                        item {
+                                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier,
+                                                    color = Color.Blue
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
-                                if (uiState.isFetchingLikedPost) {
-                                    item {
-                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier,
-                                                color = Color.Blue
+                                1 -> {
+                                    if (userLikedPostState.items.isEmpty()) {
+                                        item { EmptyPostsState(category = ProfileTabs.entries[selectedTab].title) }
+                                    } else {
+                                        items(userLikedPostState.items, key = {it.postId} ) { post ->
+                                            PostCard(
+                                                posts = post,
+                                                onPostClicked = { onPostClicked(post.postId, post.userId) },
+                                                onProfileClicked = {
+                                                    onProfileClicked(post.userId)
+                                                },
+                                                currentId = currentUser,
+                                                onLikesClicked = {
+                                                    viewModel.toggleLike(post.postId)
+                                                },
+                                                onCommentsClicked = {
+                                                    selectedPostId = post.postId
+                                                    viewModel.setPostId(post.postId)
+                                                    selectedPostImage = post.userId
+                                                    showBottomSheet = true
+                                                },
+                                                onRepostsClicked = {}
                                             )
+                                        }
+                                    }
+
+                                    if (userLikedPostState.isLoading) {
+                                        item(span = StaggeredGridItemSpan.FullLine) {
+                                            CircularProgressIndicator(modifier = Modifier.padding(16.dp), color = Color.Blue)
+                                        }
+                                    }
+
+                                    if (userLikedPostState.isInitialLoading) {
+                                        item {
+                                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier,
+                                                    color = Color.Blue
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -459,7 +527,7 @@ fun ProfileScreen(
                 state = sheetState,
                 onDismiss = { showBottomSheet = false },
                 postId = selectedPostId,
-                comments = comments,
+                comments = commentState.items,
                 currentUserPic = uiState.currentUserProfilePic ?: "",
                 userComment = uiState.commentText,
                 userCommentChanged = { viewModel.onCommentTextChanged(it) },
@@ -481,7 +549,10 @@ fun ProfileScreen(
                 },
                 userReply = uiState.userReply,
                 userReplyChanged = { viewModel.onUserReplyChanged(it) },
-                onCancelReply = { viewModel.onCancelReply() }
+                onCancelReply = { viewModel.onCancelReply() },
+                lazyListState = lazyListState,
+                paginatorLoading = commentState.isLoading,
+                fetching = commentState.isInitialLoading
             )
         }
     }
@@ -589,13 +660,13 @@ fun GlobalAlert(
 /**
  * Converts "john doe" to "John Joe"
  */
-fun String.capitalizeWords(): String {
-    return split(" ").joinToString(" ") { word ->
-        word.lowercase().replaceFirstChar {
-            if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
-        }
-    }
-}
+//fun String.capitalizeWords(): String {
+//    return split(" ").joinToString(" ") { word ->
+//        word.lowercase().replaceFirstChar {
+//            if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
+//        }
+//    }
+//}
 
 fun formatTimestamp(timestamp: Long): String {
     if (timestamp == 0L) return "joined recently"
@@ -616,7 +687,10 @@ private fun ProfileNameAndInfo(
     userWebsite: String,
     numberPost: Int,
     numberOfFollowers: Int,
-    numberOfFollowing: Int
+    numberOfFollowing: Int,
+    numberOfFriends: Int,
+    navigateToFriends: () -> Unit,
+    navigateToFollow: (Boolean) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -664,9 +738,10 @@ private fun ProfileNameAndInfo(
             horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingLarge),
             modifier = Modifier.fillMaxWidth()
         ) {
-            ProfileStatColumn(numberPost.toString(), stringResource(R.string.posts))
-            ProfileStatColumn(formatNumber(numberOfFollowers), stringResource(R.string.followers))
-            ProfileStatColumn(formatNumber(numberOfFollowing), stringResource(R.string.followering))
+            ProfileStatItem(numberPost, stringResource(R.string.posts), onClick = {})
+            ProfileStatItem(numberOfFriends, stringResource(R.string.friends), onClick = navigateToFriends)
+            ProfileStatItem(numberOfFollowers, stringResource(R.string.followers), onClick = { navigateToFollow(true)} )
+            ProfileStatItem(numberOfFollowing, stringResource(R.string.followering), onClick = { navigateToFollow(false) })
         }
         Spacer(Modifier.height(20.dp))
     }
@@ -698,8 +773,8 @@ fun ProfileMetaItem(icon: Int, label: String, color: Color) {
  * Helper for the vertical stat items
  */
 @Composable
-private  fun ProfileStatColumn(count: String, label: String) {
-    Column(horizontalAlignment = Alignment.Start) {
+private  fun ProfileStatColumn(count: String, label: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.Center, modifier = Modifier.clickable { onClick() }) {
         Text(
             text = count,
             style = MaterialTheme.typography.titleMedium,

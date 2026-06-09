@@ -469,6 +469,7 @@ fun GlobalTextField(
     onValueChange: (String) -> Unit,
     label: String,
     trailingIcon: @Composable (() -> Unit)? = null,
+    leadIcon: @Composable (() -> Unit)? = null,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
@@ -491,6 +492,7 @@ fun GlobalTextField(
             )
         },
         trailingIcon = trailingIcon,
+        leadingIcon = leadIcon,
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,

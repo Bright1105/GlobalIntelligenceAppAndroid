@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +44,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -69,16 +73,32 @@ import global.app.globalintelligence.ui.theme.AppDimens
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PostDetails(
-    viewModel: PostViewModel = viewModel(factory = AppViewModelProvider.Factory),
+    viewModel: PostViewModel,
     onBackClicked: () -> Unit,
     onProfileClicked: (String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val comments by viewModel.comments.collectAsStateWithLifecycle()
 
     val postById by viewModel.postById.collectAsStateWithLifecycle()
 
-    val topLevelComments = remember(comments) { comments.filter { it.parentCommentId.isNullOrEmpty() }}
+    val commentState = viewModel.commentState.value
+    val lazyListState = rememberLazyListState()
+
+    val shouldLoadMoreComment = remember {
+        derivedStateOf {
+            val totalItems = lazyListState.layoutInfo.totalItemsCount
+            val lastVisibleItem = lazyListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisibleItem >= totalItems - 2 && totalItems > 0
+        }
+    }
+
+    LaunchedEffect(shouldLoadMoreComment.value) {
+        if (shouldLoadMoreComment.value && !commentState.isLoading && !commentState.endReached) {
+            viewModel.loadNextComment()
+        }
+    }
+
+    val topLevelComments = remember(commentState.items) { commentState.items.filter { it.parentCommentId.isNullOrEmpty() }}
 
 
     val milkWhite = Color(0xFFF0F2F5)
@@ -121,6 +141,7 @@ fun PostDetails(
     ) { innerPadding ->
         if (!uiState.fetchingUserPost && !uiState.fetchingUserProfile) {
             LazyColumn (
+                state = lazyListState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -236,9 +257,9 @@ fun PostDetails(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        ProfileStatItem(postById.likesCount, stringResource(R.string.likes))
-                        ProfileStatItem(postById.commentsCount, stringResource(R.string.comments))
-                        ProfileStatItem(postById.reshareCount, stringResource(R.string.reposts))
+                        ProfileStatItem(postById.likesCount, stringResource(R.string.likes), onClick = {})
+                        ProfileStatItem(postById.commentsCount, stringResource(R.string.comments), onClick = {})
+                        ProfileStatItem(postById.reshareCount, stringResource(R.string.reposts), onClick = {})
                     }
                     HorizontalDivider(
                         color = milkWhite,
@@ -298,7 +319,7 @@ fun PostDetails(
                         isLoading = uiState.isCommenting
                     )
                 }
-                if (uiState.fetchingComment) {
+                if (commentState.isInitialLoading) {
                     item {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(
@@ -308,7 +329,7 @@ fun PostDetails(
                         }
                     }
 
-                } else if (comments.isEmpty()) {
+                } else if (commentState.items.isEmpty()) {
                     item {
                         EmptyPostsState(message = stringResource(R.string.no_comments_yet), "")
                     }
@@ -339,7 +360,7 @@ fun PostDetails(
                             replyToUsername = parent.userName
                         )
 
-                        val replies = comments.filter { it.parentCommentId == parent.commentId }
+                        val replies = commentState.items.filter { it.parentCommentId == parent.commentId }
 
 
                         replies.forEach { reply ->
@@ -372,6 +393,14 @@ fun PostDetails(
                                     imageSize = 35.dp,
                                     startDp = 30.dp
                                 )
+                            }
+                        }
+                    }
+
+                    if (commentState.isLoading) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(24.dp), color = Color.Blue)
                             }
                         }
                     }

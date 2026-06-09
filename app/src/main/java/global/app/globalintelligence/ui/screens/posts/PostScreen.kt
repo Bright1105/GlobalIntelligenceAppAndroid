@@ -28,15 +28,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +77,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -132,7 +137,7 @@ fun PostScreen(
     onCreateNewPostBack: () -> Unit,
     onProfileClicked: (String) -> Unit,
     onPostClicked: (String, String) -> Unit,
-    viewModel: PostViewModel = viewModel(factory = AppViewModelProvider.Factory)
+    viewModel: PostViewModel
 ) {
 
     val sheetState = rememberModalBottomSheetState()
@@ -140,24 +145,12 @@ fun PostScreen(
     var selectedPostId by rememberSaveable { mutableStateOf("") }
     var selectedPostImage by rememberSaveable { mutableStateOf("") }
 
-    val comments by viewModel.comments.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
-    val posts by viewModel.posts.collectAsStateWithLifecycle()
+   // val posts by viewModel.posts.collectAsStateWithLifecycle()
 
-    val filteredPosts = remember(posts, selectedTab) {
-        when (val tab = PostTab.entries[selectedTab]) {
-            PostTab.ALL -> posts
-            PostTab.OTHERS -> {
-                val standardTitles = PostTab.entries
-                    .filter { it != PostTab.ALL && it != PostTab.OTHERS }
-                    .map { it.title }
-                posts.filter { it.category !in standardTitles }
-            }
-            else -> posts.filter { it.category == tab.title }
-        }
-    }
+
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackBarHostState = remember { SnackbarHostState() }
@@ -171,6 +164,53 @@ fun PostScreen(
     }
 
     var isRefreshing by remember { mutableStateOf(false) }
+
+    val postState = viewModel.postState.value
+    val lazyStaggeredGridState = rememberLazyStaggeredGridState()
+
+    val commentState = viewModel.commentState.value
+    val lazyListState = rememberLazyListState()
+
+    val shouldLoadMorePost = remember {
+        derivedStateOf {
+            val totalItems = lazyStaggeredGridState.layoutInfo.totalItemsCount
+            val lastVisibleItem = lazyStaggeredGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisibleItem >= totalItems - 2 && totalItems > 0
+        }
+    }
+
+    val shouldLoadMoreComment = remember {
+        derivedStateOf {
+            val totalItems = lazyListState.layoutInfo.totalItemsCount
+            val lastVisibleItem = lazyListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisibleItem >= totalItems - 2 && totalItems > 0
+        }
+    }
+
+    LaunchedEffect(shouldLoadMoreComment.value) {
+        if (shouldLoadMoreComment.value && !commentState.isLoading && !commentState.endReached) {
+            viewModel.loadNextComment()
+        }
+    }
+
+    LaunchedEffect(shouldLoadMorePost.value) {
+        if (shouldLoadMorePost.value && !postState.isLoading && !postState.endReached) {
+            viewModel.loadNextPosts()
+        }
+    }
+
+    val filteredPosts = remember(postState.items, selectedTab) {
+        when (val tab = PostTab.entries[selectedTab]) {
+            PostTab.ALL -> postState.items
+            PostTab.OTHERS -> {
+                val standardTitles = PostTab.entries
+                    .filter { it != PostTab.ALL && it != PostTab.OTHERS }
+                    .map { it.title }
+                postState.items.filter { it.category !in standardTitles }
+            }
+            else -> postState.items.filter { it.category == tab.title }
+        }
+    }
 
 
     Scaffold(
@@ -244,13 +284,9 @@ fun PostScreen(
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     PullToRefreshBox(
-                        isRefreshing = isRefreshing,
+                        isRefreshing = postState.isLoading,
                         onRefresh = {
-                            isRefreshing = true
-                            scope.launch {
-                                delay(1500)
-                                isRefreshing = false
-                            }
+                            viewModel.loadNextPosts()
                         },
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -258,6 +294,7 @@ fun PostScreen(
                             EmptyPostsState(category = PostTab.entries[selectedTab].title)
                         } else {
                             LazyVerticalStaggeredGrid (
+                                state = lazyStaggeredGridState,
                                 columns = StaggeredGridCells.Adaptive(AppDimens.dp_250),
                                 horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
                                 verticalItemSpacing = AppDimens.paddingSmall,
@@ -284,11 +321,17 @@ fun PostScreen(
                                         onRepostsClicked = {}
                                     )
                                 }
+
+                                if (postState.isLoading) {
+                                    item(span = StaggeredGridItemSpan.FullLine) {
+                                        CircularProgressIndicator(color = Color.Blue, modifier = Modifier.padding(16.dp))
+                                    }
+                                }
                             }
                         }
                     }
 
-                    if (uiState.isFetchingPosts && posts.isEmpty()) {
+                    if (postState.isInitialLoading && postState.items.isEmpty()) {
                         CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.Center),
                             color = Color.Blue
@@ -303,7 +346,7 @@ fun PostScreen(
                 state = sheetState,
                 onDismiss = { showBottomSheet = false },
                 postId = selectedPostId,
-                comments = comments,
+                comments = commentState.items,
                 currentUserPic = uiState.currentUserProfilePic ?: "",
                 userComment = uiState.commentText,
                 userCommentChanged = { viewModel.onCommentTextChanged(it) },
@@ -326,6 +369,9 @@ fun PostScreen(
                 userReply = uiState.userReply,
                 userReplyChanged = { viewModel.onUserReplyChanged(it) },
                 onCancelReply = { viewModel.onCancelReply() },
+                lazyListState = lazyListState,
+                paginatorLoading = commentState.isLoading,
+                fetching = commentState.isInitialLoading
             )
         }
     }
@@ -352,7 +398,10 @@ fun PostCommentSheet(
     onReplyClicked: (String, String) -> Unit,
     userReply: String,
     userReplyChanged: (String) -> Unit,
-    onCancelReply: () -> Unit
+    onCancelReply: () -> Unit,
+    lazyListState: LazyListState,
+    paginatorLoading: Boolean,
+    fetching: Boolean
 ) {
     val milkWhite = Color(0xFFF0F2F5)
 
@@ -402,23 +451,13 @@ fun PostCommentSheet(
             }
             HorizontalDivider(color = Color.LightGray.copy(0.3f))
 
-            if (!comments.isEmpty()) {
+            if (!comments.isEmpty() && !fetching) {
                 LazyColumn(
+                    state = lazyListState,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(vertical = AppDimens.paddingSmall)
                 ) {
                     items(topLevelComments, key = { it.commentId }) { parent ->
-//                        PostCommentAndImage(
-//                            commentPic = comment.userProfilePic,
-//                            commentName = comment.userName,
-//                            commentContent = comment.text,
-//                            commentTime = formateTimeStamp(comment.timestamp),
-//                            onLikeClick = {},
-//                            onReplyClick = {},
-//                            likeCount = 2,
-//                            liked = true,
-//                            onImageClick = onImageClick
-//                        )
                         CommentItem(
                             comment = parent,
                             onReplyClick = onReplyClicked,
@@ -462,7 +501,29 @@ fun PostCommentSheet(
                                 )
                             }
                         }
+
+
                     }
+
+                    if (paginatorLoading) {
+                        item {
+                            CircularProgressIndicator(
+                                color = Color.Blue,
+                                modifier = Modifier.padding(16.dp).size(30.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (fetching) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularProgressIndicator(
+                        color = Color.Blue,
+                        modifier = Modifier.padding(16.dp).size(30.dp)
+                    )
                 }
             } else {
                 Column(

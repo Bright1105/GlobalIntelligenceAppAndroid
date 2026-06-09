@@ -26,7 +26,9 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,6 +43,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +89,21 @@ fun StoriesScreen(
     val uiState = viewModel.uiState
     var isInitialLoadDone by rememberSaveable { mutableStateOf(false) }
 
+    val state = viewModel.paginationState.value
+    val gridState = rememberLazyStaggeredGridState()
+
+    val shouldLoadMoore = remember {
+        derivedStateOf {
+            val lastItem = gridState.layoutInfo.visibleItemsInfo.lastOrNull()
+            lastItem != null && lastItem.index >= gridState.layoutInfo.totalItemsCount - 2
+        }
+    }
+
+    LaunchedEffect(shouldLoadMoore.value) {
+        if (shouldLoadMoore.value && !state.isLoading && !state.endReached) {
+            viewModel.loadNews(index = selectedTab)
+        }
+    }
     LaunchedEffect(Unit) {
         // Initial load for the first tab
         if (!isInitialLoadDone) {
@@ -141,12 +159,13 @@ fun StoriesScreen(
 
 
             LazyVerticalStaggeredGrid (
+                state = gridState,
                 columns = StaggeredGridCells.Adaptive(AppDimens.dp_250),
                 horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
                 verticalItemSpacing = AppDimens.paddingSmall,
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(uiState.articles, key = { it.id }) { article ->
+                items(state.items, key = { it.id }) { article ->
                     StoriesCard(
                         articles = article,
                         onArticleClicked = {
@@ -155,15 +174,24 @@ fun StoriesScreen(
                         }
                     )
                 }
+
+                if (state.isLoading && !state.isInitialLoading) {
+                    item(span = StaggeredGridItemSpan.FullLine) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(16.dp).size(30.dp).align(Alignment.BottomCenter),
+                            color = Color.Blue,
+                        )
+                    }
+                }
             }
 
-            if (uiState.errorMessage != null && uiState.articles.isEmpty()) {
-                Button(
-                    onClick = { viewModel.loadNews(index = selectedTab) },
-                    modifier = Modifier.align(Alignment.Center).padding(AppDimens.paddingMedium),
-                    shape = MaterialTheme.shapes.medium
+            if (state.isInitialLoading) {
+                Column(
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Text(text = "Retry: ${uiState.errorMessage}")
+                    CircularProgressIndicator(modifier = Modifier.padding(16.dp), color = Color.Blue)
                 }
             }
         }
@@ -178,7 +206,9 @@ private fun StoriesCard(
     onArticleClicked: () -> Unit
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = AppDimens.paddingMedium, vertical = AppDimens.paddingSmall),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AppDimens.paddingMedium, vertical = AppDimens.paddingSmall),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(AppDimens.cardElevation),
@@ -293,7 +323,9 @@ fun StoriesIcon(
             painter = painterResource(icon),
             contentDescription = stringResource(description),
             tint = color,
-            modifier = Modifier.size(AppDimens.iconSmall).padding(end = 4.dp)
+            modifier = Modifier
+                .size(AppDimens.iconSmall)
+                .padding(end = 4.dp)
         )
         Text(
             text = numOf,
@@ -313,7 +345,8 @@ private fun StoriesImage(
     modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
             .fillMaxWidth()
             .height(AppDimens.dp_250)
             .clip(MaterialTheme.shapes.medium)

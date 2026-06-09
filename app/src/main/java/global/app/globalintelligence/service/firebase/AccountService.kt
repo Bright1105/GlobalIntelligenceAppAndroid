@@ -13,9 +13,13 @@ import global.app.globalintelligence.model.UserProfile
 import kotlinx.coroutines.tasks.await
 import androidx.core.net.toUri
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.AggregateSource
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import global.app.globalintelligence.model.Comment
+import global.app.globalintelligence.model.FollowerItem
 import global.app.globalintelligence.model.NewCategory
 import global.app.globalintelligence.model.Post
 import kotlinx.coroutines.flow.Flow
@@ -38,18 +42,19 @@ interface AccountService {
     suspend fun signInWithGoogle(idToken: String): AuthResult
 
     suspend fun createUserProfile(userProfile: UserProfile, selectedImageUri: Uri?) : AuthResult
-    suspend fun getUserProfile() : UserProfile
+    fun getUserProfileFlow() : Flow<UserProfile>
+    suspend fun getUserProfile(): UserProfile
 
     suspend fun createPost(post: Post, selectedImageUri: Uri?) : AuthResult
-    fun getPosts() : Flow<List<Post>>
+    suspend fun getPostsPaginated(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Post, DocumentSnapshot>>>
 
-    fun getUserPosts(userId: String): Flow<List<Post>>
+    suspend fun getUserPostsPaginated(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Post, DocumentSnapshot>>>
     suspend fun getUserProfileById(userId: String): UserProfile
     fun getUserPostById(postId: String): Flow<Post?>
 
 
     suspend fun saveCategory(category: NewCategory)
-    fun getCategories(): Flow<List<NewCategory>>
+    suspend fun getCategories(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<NewCategory, DocumentSnapshot>>>
 
     suspend fun uploadProfileImage(uri: Uri): String
     suspend fun changePassword(currentPassword: String, newPassword: String): AuthResult
@@ -58,9 +63,22 @@ interface AccountService {
     suspend fun toggleLike(postId: String): AuthResult
     suspend fun addComment(postId: String, text: String, parentCommentId: String): AuthResult
     suspend fun toggleCommentLike(commentId: String): AuthResult
-    fun getComments(postId: String): Flow<List<Comment>>
+    suspend fun getCommentPaginated(postId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Comment, DocumentSnapshot>>>
 
-    fun getLikedPosts(userId: String): Flow<List<Post>>
+    suspend fun getLikedPosts(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Post, DocumentSnapshot>>>
+
+
+    suspend fun toggleFollow(targetUserId: String): AuthResult
+    suspend fun checkMutualFollow(targetUserId: String): Boolean
+
+    suspend fun getFriends(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>>
+
+    suspend fun getFollowers(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>>
+    suspend fun getFollowing(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>>
+
+    suspend fun getFriendsCount(userId: String): Int
+
+    suspend fun searchFollowers(userId: String, isFollowerTab: Boolean, query: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot>>>
 }
 
 class AccountServiceImpl(
@@ -212,12 +230,6 @@ class AccountServiceImpl(
     }
 
 
-    override fun getCategories(): Flow<List<NewCategory>> {
-        return firestore.collection("categories")
-            .snapshots()
-            .map { snapshots -> snapshots.toObjects(NewCategory::class.java) }
-    }
-
     override suspend fun createPost(
         post: Post,
         selectedImageUri: Uri?
@@ -254,14 +266,336 @@ class AccountServiceImpl(
         }
     }
 
-    override fun getPosts(): Flow<List<Post>> {
-        return firestore.collection(POSTS)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
-            .snapshots()
-            .map { snapshots ->
-                snapshots.toObjects(Post::class.java)
+    override suspend fun getPostsPaginated(
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?
+    ): Result<List<Pair<Post, DocumentSnapshot>>> {
+        return try {
+            var query = firestore.collection(POSTS)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(pageSize)
+
+            if (lastDocument != null) {
+                query = query.startAfter(lastDocument)
             }
+
+            val snapshot = query.get().await()
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(Post::class.java)?.let { it to doc }
+            }
+            Result.success(results)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
+
+    override suspend fun toggleFollow(targetUserId: String): AuthResult {
+        val myId = currentUser?.uid ?: return AuthResult.Error("Not authenticated")
+        if (myId == targetUserId) return AuthResult.Error("Cannot follow yourself")
+
+        val myRef = firestore.collection(USER_PROFILE).document(myId)
+        val targetRef = firestore.collection(USER_PROFILE).document(targetUserId)
+
+
+        val myFollowingRef = myRef.collection(FOLLOWING).document(targetUserId)
+        val targetFollowerRef = targetRef.collection(FOLLOWERS).document(myId)
+        return try {
+            firestore.runTransaction { transaction ->
+                val myProfile = transaction.get(myRef).toObject(UserProfile::class.java) ?: UserProfile()
+                val targetProfile = transaction.get(targetRef).toObject(UserProfile::class.java) ?: UserProfile()
+
+                val isFollowing = myProfile.followingIds.contains(targetUserId)
+
+                if (isFollowing) {
+
+                    transaction.update(myRef, "followingIds", myProfile.followingIds - targetUserId)
+                    transaction.update(myRef, "stats.followingCount", (myProfile.stats.followingCount - 1).coerceAtLeast(0))
+
+                    transaction.update(targetRef, "followerIds", targetProfile.followerIds - myId)
+                    transaction.update(targetRef, "stats.followersCount", (targetProfile.stats.followersCount - 1).coerceAtLeast(0))
+
+                    transaction.delete(myFollowingRef)
+                    transaction.delete(targetFollowerRef)
+                } else {
+                    transaction.update(myRef, "followingIds", myProfile.followingIds + targetUserId)
+                    transaction.update(myRef, "stats.followingCount", (myProfile.stats.followingCount + 1))
+
+                    transaction.update(targetRef, "followerIds", targetProfile.followerIds + myId)
+                    transaction.update(targetRef, "stats.followersCount", (targetProfile.stats.followersCount + 1))
+
+
+
+                    val theyFollowMe = targetProfile.followingIds.contains(myId)
+                    val followingData = FollowerItem(
+                        userId = targetUserId,
+                        username = targetProfile.info.username,
+                        fullName = targetProfile.info.fullName,
+                        profileImageUri = targetProfile.info.profileImageUri,
+                        mutual = theyFollowMe,
+                        bio = targetProfile.info.bio,
+                        following = true
+                    )
+
+                    val followerData = FollowerItem(
+                        userId = myId,
+                        username = myProfile.info.username,
+                        fullName = myProfile.info.fullName,
+                        profileImageUri = myProfile.info.profileImageUri,
+                        mutual = theyFollowMe,
+                        bio = myProfile.info.bio,
+                        following = theyFollowMe
+                    )
+
+                    transaction.set(myFollowingRef, followingData)
+                    transaction.set(targetFollowerRef, followerData)
+
+                    if (targetProfile.followingIds.contains(myId)) {
+                        val otherUserFollowingMeRef = targetRef.collection(FOLLOWING).document(myId)
+                        transaction.update(otherUserFollowingMeRef, "mutual", true)
+                    }
+                }
+            }.await()
+            AuthResult.Success
+        } catch (e: Exception) {
+            AuthResult.Error(e.localizedMessage ?: "Action failed")
+        }
+    }
+
+    override suspend fun getFriendsCount(userId: String): Int {
+        return try {
+            val snapshot = firestore.collection(USER_PROFILE)
+                .document(userId)
+                .collection(FOLLOWING)
+                .whereEqualTo("mutual", true)
+                .count()
+                .get(AggregateSource.SERVER)
+                .await()
+
+            snapshot.count.toInt()
+        } catch (e: Exception) {
+            Log.e("AccountService", "Error counting friends", e)
+            0
+        }
+    }
+
+    override suspend fun checkMutualFollow(targetUserId: String): Boolean {
+        val myId = currentUser?.uid ?: return false
+        return try {
+            val myProfile = getUserProfile()
+            val targetProfile = getUserProfileById(targetUserId)
+
+            myProfile.followingIds.contains(targetUserId) &&
+                    targetProfile.followingIds.contains(myId)
+        } catch (e: Exception) { false }
+    }
+
+    override suspend fun getFriends(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>> {
+        val myId = currentUser?.uid ?: return Result.failure(Exception("not authenticated"))
+
+        return try {
+            var query = firestore.collection(USER_PROFILE).document(myId)
+                .collection(FOLLOWING)
+                .whereEqualTo("isMutual", true)
+                .orderBy("username", Query.Direction.ASCENDING)
+                .limit(pageSize)
+
+            if (lastDocument != null) {
+                query = query.startAfter(lastDocument)
+            }
+
+            val snapshot = query.get().await()
+
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(FollowerItem::class.java)?.let { it to doc }
+            }
+
+            Result.success(results)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun searchFollowers(
+        userId: String,
+        isFollowerTab: Boolean,
+        query: String,
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?
+    ): Result<List<Pair<FollowerItem, DocumentSnapshot>>> {
+        return try {
+            val collection = if (isFollowerTab) FOLLOWERS else FOLLOWING
+
+            var firestoreQuery = firestore.collection(USER_PROFILE)
+                .document(userId)
+                .collection(collection)
+                .orderBy("username")
+                .startAt(query)
+                .endAt(query + "\uf8ff")
+                .limit(pageSize)
+
+            if (lastDocument != null) firestoreQuery = firestoreQuery.startAfter(lastDocument)
+
+            val snapshot = firestoreQuery.get().await()
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(FollowerItem::class.java)?.let { it to doc }
+            }
+            Result.success(results)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getFollowers(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>> {
+        return try {
+            if (userId.isBlank()) return Result.failure(Exception("User ID cannot be empty"))
+            var query = firestore.collection(USER_PROFILE)
+                .document(userId)
+                .collection(FOLLOWERS)
+                .orderBy("username", Query.Direction.ASCENDING)
+                .limit(pageSize)
+
+            if (lastDocument != null) {
+                query = query.startAfter(lastDocument)
+            }
+
+            val snapshot = query.get().await()
+
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(FollowerItem::class.java)?.let { it to doc }
+            }
+
+            Result.success(results)
+        } catch (e: Exception) {
+            Log.e("AccountService", "Error fetching followers", e)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getFollowing(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>> {
+        return try {
+            if (userId.isBlank()) return Result.failure(Exception("User ID cannot be empty"))
+            var query = firestore.collection(USER_PROFILE)
+                .document(userId)
+                .collection(FOLLOWING)
+                .orderBy("username", Query.Direction.ASCENDING)
+                .limit(pageSize)
+
+            if (lastDocument != null) {
+                query = query.startAfter(lastDocument)
+            }
+
+            val snapshot = query.get().await()
+
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(FollowerItem::class.java)?.let { it to doc }
+            }
+
+            Result.success(results)
+        } catch (e: Exception) {
+            Log.e("AccountService", "Error fetching followers", e)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getCategories(
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?
+    ): Result<List<Pair<NewCategory, DocumentSnapshot>>> {
+        return try {
+            var query = firestore.collection(NEWCATEGORY)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(pageSize)
+
+            if (lastDocument != null) {
+                query = query.startAfter(lastDocument)
+            }
+
+            val snapshot = query.get().await()
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(NewCategory::class.java)?.let { it to doc }
+            }
+            Result.success(results)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+
+    override suspend fun getCommentPaginated(
+        postId: String,
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?
+    ): Result<List<Pair<Comment, DocumentSnapshot>>> {
+       return try {
+           var query = firestore.collection(COMMENTS).whereEqualTo("postId", postId)
+               .orderBy("timestamp", Query.Direction.DESCENDING)
+               .limit(pageSize)
+
+           if (lastDocument != null) {
+               query = query.startAfter(lastDocument)
+           }
+
+           val snapshot = query.get().await()
+           val results = snapshot.documents.mapNotNull { doc ->
+               doc.toObject(Comment::class.java)?.let { it to doc }
+           }
+           Result.success(results)
+       } catch (e: Exception) {
+           Result.failure(e)
+       }
+    }
+
+    override suspend fun getUserPostsPaginated(
+        userId: String,
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?
+    ): Result<List<Pair<Post, DocumentSnapshot>>> {
+        return try {
+            var query = firestore.collection(POSTS).whereEqualTo("userId", userId)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(pageSize)
+
+            if (lastDocument != null) {
+                query = query.startAfter(lastDocument)
+            }
+
+            val snapshot = query.get().await()
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(Post::class.java)?.let { it to doc }
+            }
+            Result.success(results)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getLikedPosts(
+        userId: String,
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?
+    ): Result<List<Pair<Post, DocumentSnapshot>>> {
+        return try {
+            var query = firestore.collection(POSTS)
+                .whereArrayContains("likedBy", userId)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(pageSize)
+
+
+            if (lastDocument != null) {
+                query = query.startAfter(lastDocument)
+            }
+
+            val snapshot = query.get().await()
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(Post::class.java)?.let { it to doc }
+            }
+            Result.success(results)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+
 
     override fun getUserPostById(postId: String): Flow<Post?> {
         return firestore.collection(POSTS)
@@ -284,32 +618,21 @@ class AccountServiceImpl(
         }
     }
 
-    override fun getUserPosts(userId: String): Flow<List<Post>> {
-        return firestore.collection(POSTS)
-            .whereEqualTo("userId", userId)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
+
+    override fun getUserProfileFlow(): Flow<UserProfile> {
+        val user = currentUser?.uid ?: return emptyFlow()
+        return firestore.collection(USER_PROFILE).document(user)
             .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(Post::class.java)
-            }
-            .catch { e ->
-                emit(emptyList())
-                println("Error fetching user posts: ${e.message}")
-            }
+            .map { it.toObject(UserProfile::class.java) ?: UserProfile() }
+
     }
 
     override suspend fun getUserProfile(): UserProfile {
-        val user = currentUser ?: throw Exception("User not authenticated")
-
+        val user = currentUser?.uid ?: return UserProfile()
         return try {
-            val snapshot = firestore.collection(USER_PROFILE)
-                .document(user.uid)
-                .get()
-                .await()
-
+            val snapshot = firestore.collection(USER_PROFILE).document(user).get().await()
             snapshot.toObject(UserProfile::class.java) ?: UserProfile()
         } catch (e: Exception) {
-            Log.e("AccountService", "Error fetching profile", e)
             UserProfile()
         }
     }
@@ -418,27 +741,9 @@ class AccountServiceImpl(
         }
     }
 
-    override fun getComments(postId: String): Flow<List<Comment>> {
-        return firestore.collection(COMMENTS)
-            .whereEqualTo("postId", postId)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
-            .snapshots()
-            .map { snapshots -> snapshots.toObjects(Comment::class.java) }
-    }
 
-    override fun getLikedPosts(userId: String): Flow<List<Post>> {
-        return firestore.collection(POSTS)
-            .whereArrayContains("likedBy", userId)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
-            .snapshots()
-            .map { snapshots ->
-                snapshots.toObjects(Post::class.java)
-            }
-            .catch { e ->
-                emit(emptyList())
-                Log.e("AccountService", "Error fetching liked posts", e)
-            }
-    }
+
+
 
     companion object {
         const val USER_PROFILE = "userProfile"
@@ -446,6 +751,9 @@ class AccountServiceImpl(
         const val POSTS = "posts"
         const val POST_IMAGE = "post_images"
         const val COMMENTS = "comments"
+        const val NEWCATEGORY = "categories"
+        const val FOLLOWING = "following"
+        const val FOLLOWERS = "followers"
     }
 
 }

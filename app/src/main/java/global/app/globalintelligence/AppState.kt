@@ -3,6 +3,9 @@ package global.app.globalintelligence
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.navigation.NavDestination
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 
@@ -10,6 +13,15 @@ import androidx.navigation.compose.rememberNavController
 class AppState(
     val navController: NavHostController,
 ) {
+
+    fun showTopAndBottomBar(currentDestination: NavDestination?): Boolean {
+        return currentDestination?.let { destination ->
+            destination.hasRoute<Stories>() || destination.hasRoute<Posts>() || destination.hasRoute<Chat>() || destination.hasRoute<About>()
+                    || destination.hasRoute<Profile>()
+        }?: false
+
+    }
+
     fun popUp() {
         navController.popBackStack()
     }
@@ -34,7 +46,7 @@ class AppState(
 
     fun navigateToTab(route: Any) {
         navController.navigate(route) {
-            popUpTo(navController.graph.startDestinationId) {
+            popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
             }
             launchSingleTop = true

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import global.app.globalintelligence.ui.screens.followerAndFollowing.FollowViewModel
 import global.app.globalintelligence.ui.screens.posts.PostViewModel
 import global.app.globalintelligence.ui.screens.profile.ProfileLoginRegistrationViewModel
 import global.app.globalintelligence.ui.screens.stories.StoriesViewModel
@@ -25,6 +26,8 @@ object AppViewModelProvider  {
         initializer {
             PostViewModel(accountService = globalApp().container.accountService)
         }
+
+        initializer { FollowViewModel(accountService = globalApp().container.accountService) }
     }
 
 }

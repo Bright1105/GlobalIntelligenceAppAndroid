@@ -1,6 +1,9 @@
 package global.app.globalintelligence.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import global.app.globalintelligence.R
@@ -36,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,16 +67,20 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.toRoute
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import global.app.globalintelligence.About
 import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.BottomBarDestination
 import global.app.globalintelligence.Chat
+import global.app.globalintelligence.CreatePost
+import global.app.globalintelligence.Follow
 import global.app.globalintelligence.PostDetails
 import global.app.globalintelligence.PostProfile
 import global.app.globalintelligence.Posts
 import global.app.globalintelligence.Profile
+import global.app.globalintelligence.ProfileSettings
 import global.app.globalintelligence.RegistrationLogin
 import global.app.globalintelligence.Stories
 import global.app.globalintelligence.StoriesDetails
@@ -80,6 +88,8 @@ import global.app.globalintelligence.bottomNavigationItems
 import global.app.globalintelligence.rememberAppState
 import global.app.globalintelligence.ui.screens.about.AboutScreen
 import global.app.globalintelligence.ui.screens.chat.ChatScreen
+import global.app.globalintelligence.ui.screens.followerAndFollowing.FollowItemScreen
+import global.app.globalintelligence.ui.screens.followerAndFollowing.FollowViewModel
 import global.app.globalintelligence.ui.screens.posts.PostDetails
 import global.app.globalintelligence.ui.screens.posts.PostProfile
 import global.app.globalintelligence.ui.screens.posts.PostScreen
@@ -96,11 +106,13 @@ import global.app.globalintelligence.ui.theme.gradient
 @Composable
 fun GlobalApp() {
 
-    var isSettings by rememberSaveable { mutableStateOf(false) }
-    var createNewPost by rememberSaveable { mutableStateOf(false) }
+    //var isSettings by rememberSaveable { mutableStateOf(false) }
+   // var createNewPost by rememberSaveable { mutableStateOf(false) }
     val appState = rememberAppState()
     val navBackStackEntry by appState.navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+
+    val showTopAndBottomBar = appState.showTopAndBottomBar(currentDestination)
 
     var isBarsVisible by rememberSaveable { mutableStateOf(true) }
 
@@ -114,10 +126,7 @@ fun GlobalApp() {
         }
     }
 
-    val showTopAndBottomBar = currentDestination?.let { destination ->
-        destination.hasRoute<Stories>() || if (createNewPost) false else destination.hasRoute<Posts>() || destination.hasRoute<Chat>() || destination.hasRoute<About>()
-                || if (isSettings) false else destination.hasRoute<Profile>()
-    } ?: false
+
 
     val currentUser = remember { mutableStateOf(Firebase.auth.currentUser) }
 
@@ -127,32 +136,32 @@ fun GlobalApp() {
         }
     }
 
-    val storiesViewModel: StoriesViewModel  = viewModel(factory = AppViewModelProvider.Factory)
+    val title = remember(currentDestination) {
+        bottomNavigationItems.find { item ->
+            currentDestination?.hasRoute(item.route::class) == true
+        }?.title ?: "Global intelligence"
+    }
+
     val postViewModel: PostViewModel = viewModel(factory = AppViewModelProvider.Factory)
+    val storiesViewModel: StoriesViewModel  = viewModel(factory = AppViewModelProvider.Factory)
+
+
     Scaffold(
         containerColor = Color.White,
         modifier = Modifier.nestedScroll(nestedScrollConnection),
         topBar = {
-            if (showTopAndBottomBar) {
-                val title = when {
-                    currentDestination.hasRoute<Stories>() -> "Global Intelligence"
-                    currentDestination.hasRoute<Posts>() -> "Posts"
-                    currentDestination.hasRoute<Profile>() -> "Profile"
-                    else -> "About"
-                }
-                AnimatedVisibility(
-                    visible = isBarsVisible,
-                    enter = slideInVertically(initialOffsetY = { -it }),
-                    exit = slideOutVertically(targetOffsetY = { -it })
-                ) {
-                    MyTopAppBar(
-                        title = title
-                    )
-                }
+            AnimatedVisibility(
+                visible = isBarsVisible,
+                enter = slideInVertically(initialOffsetY = { -it }),
+                exit = slideOutVertically(targetOffsetY = { -it })
+            ) {
+                MyTopAppBar(
+                    title = title
+                )
             }
         },
         bottomBar = {
-            if (showTopAndBottomBar && !isSettings) {
+            if (showTopAndBottomBar) {
                 AnimatedVisibility(
                     visible = isBarsVisible,
                     enter = slideInVertically(initialOffsetY = { it }),
@@ -171,6 +180,8 @@ fun GlobalApp() {
         NavHost(
             navController = appState.navController,
             startDestination = startDestination,
+            enterTransition = { fadeIn(animationSpec = tween(300)) },
+            exitTransition = { fadeOut(animationSpec = tween(300)) },
             modifier = Modifier.padding(innerPadding)
         ) {
             composable<RegistrationLogin> {
@@ -198,9 +209,26 @@ fun GlobalApp() {
             }
             composable<Posts> {
                 PostScreen(
-                    createNewPost = createNewPost,
+                    createNewPost = false,
                     onCreateNewPostBack = {
-                        createNewPost = !createNewPost
+                        appState.navigate(CreatePost)
+                    },
+                    onProfileClicked = {
+                        postViewModel.fetchUserProfile(it)
+                        appState.navigate(PostProfile)
+                    },
+                    onPostClicked = { post, user ->
+                        postViewModel.fetchUserPost(postId = post, userId = user)
+                        appState.navigate(PostDetails)
+                    },
+                    viewModel = postViewModel
+                )
+            }
+            composable<CreatePost> {
+                PostScreen(
+                    createNewPost = true,
+                    onCreateNewPostBack = {
+                        appState.popUp()
                     },
                     onProfileClicked = {
                         postViewModel.fetchUserProfile(it)
@@ -216,8 +244,19 @@ fun GlobalApp() {
             composable<PostProfile> {
                 PostProfile(
                     viewModel = postViewModel,
+                    onProfileClicked = {
+                        postViewModel.fetchUserProfile(it)
+                        appState.navigate(PostProfile)
+                    },
+                    onPostClicked = { post, user ->
+                        postViewModel.fetchUserPost(postId = post, userId = user)
+                        appState.navigate(PostDetails)
+                    },
                     onBackClicked = {
                         appState.popUp()
+                    },
+                    onEditProfileClicked = {
+                        appState.navigate(ProfileSettings)
                     }
                 )
             }
@@ -233,14 +272,28 @@ fun GlobalApp() {
                     }
                 )
             }
+            composable<Follow> { backStackEntry ->
+                val followRoute: Follow = backStackEntry.toRoute()
+
+                val followViewModel: FollowViewModel = viewModel(factory = AppViewModelProvider.Factory)
+
+                LaunchedEffect(followRoute) {
+                    followViewModel.setInitialType(followRoute.isFollower)
+                }
+                FollowItemScreen(
+                    onUserClicked = {},
+                    viewModel = followViewModel,
+                    onBackClicked = { appState.popUp() }
+                )
+            }
             composable<Chat> {
                 ChatScreen()
             }
             composable<Profile> {
                 ProfileScreen(
-                    isSettings = isSettings,
+                    isSettings = false,
                     onSettingClicked = {
-                        isSettings = !isSettings
+                        appState.navigate(ProfileSettings)
                     },
                     onLogoutClicked = {
                         appState.navigateAndPopUp(RegistrationLogin)
@@ -252,7 +305,30 @@ fun GlobalApp() {
                     onProfileClicked = {
                         postViewModel.fetchUserProfile(it)
                         appState.navigate(PostProfile)
-                    }
+                    },
+                    navigateToFriends = {},
+                    navigateToFollow = { appState.navigate(Follow(isFollower = it)) }
+                )
+            }
+            composable<ProfileSettings> {
+                ProfileScreen(
+                    isSettings = true,
+                    onSettingClicked = {
+                        appState.popUp()
+                    },
+                    onLogoutClicked = {
+                        appState.navigateAndPopUp(RegistrationLogin)
+                    },
+                    onPostClicked = { post, user ->
+                        postViewModel.fetchUserPost(postId = post, userId = user)
+                        appState.navigate(PostDetails)
+                    },
+                    onProfileClicked = {
+                        postViewModel.fetchUserProfile(it)
+                        appState.navigate(PostProfile)
+                    },
+                    navigateToFriends = {},
+                    navigateToFollow = { appState.navigate(Follow(isFollower = it)) }
                 )
             }
             composable<About> {

@@ -90,4 +90,9 @@
     <string name="send">Send</string>
     <string name="no_comments_yet">No comments yet</string>
     <string name="reply">Reply</string>
+    <string name="following">Following</string>
+    <string name="message">Message</string>
+    <string name="friends">Friends</string>
+    <string name="searchUsers">Search users...</string>
+    <string name="search">Search</string>
 </resources>
