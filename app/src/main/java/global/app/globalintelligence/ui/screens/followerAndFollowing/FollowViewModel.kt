@@ -38,6 +38,38 @@ class FollowViewModel(
 
     val currentUserId: String? = accountService.currentUser?.uid
 
+    var friendState = mutableStateOf(PaginationState<FollowerItem>())
+        private set
+
+    private val friendPaginator = DefaultPaginator(
+        initialKey = null as DocumentSnapshot?,
+        onLoadUpdated = { loading, initial ->
+            friendState.value = friendState.value.copy(isLoading = loading, isInitialLoading = initial)
+        },
+        onRequest = { lastDoc ->
+            accountService.getFriends(pageSize = 20, lastDocument = lastDoc)
+        },
+        getNextKey = { it.lastOrNull()?.second },
+        onError = { friendState.value = friendState.value.copy(error = it?.localizedMessage) },
+        onSuccess = { newFriends, _ ->
+            friendState.value = friendState.value.copy(
+                items = friendState.value.items + newFriends.map { it.first },
+                endReached = newFriends.isEmpty()
+            )
+        }
+    )
+
+
+
+    fun loadFriends(isRefresh: Boolean = false) {
+        if (isRefresh) {
+            friendPaginator.reset()
+
+            friendState.value = PaginationState()
+        }
+        viewModelScope.launch { friendPaginator.loadNextItems() }
+    }
+
 
     init {
         viewModelScope.launch {
@@ -81,6 +113,22 @@ class FollowViewModel(
         }
     )
 
+    val filterFriends = derivedStateOf {
+        val query = _uiState.value.search.trim().lowercase()
+        val items = friendState.value.items
+
+        if (query.isEmpty()) {
+            items
+        } else {
+            items.filter { user ->
+                user.username.lowercase().contains(query) ||
+                        user.fullName.lowercase().contains(query)
+            }.sortedWith(compareByDescending<FollowerItem> {
+                it.username.lowercase().startsWith(query) || it.fullName.lowercase().startsWith(query)
+            })
+        }
+    }
+
     val filteredItems = derivedStateOf {
         val query = _uiState.value.search.trim().lowercase()
         val items = followState.value.items
@@ -108,14 +156,22 @@ class FollowViewModel(
     }
 
     fun toggleFollow(targetId: String) {
+
+        val currentItems = followState.value.items
+
+        val updatedItems = currentItems.map { item ->
+            if (item.userId == targetId) {
+                item.copy(following = !item.following)
+            } else item
+        }
+
+        followState.value = followState.value.copy(items = updatedItems)
         viewModelScope.launch {
+
+
             val result = accountService.toggleFollow(targetId)
             if (result is AuthResult.Error) {
-
-                checkMutualStatus(targetId)
-            } else  {
-                getFollow()
-                checkMutualStatus(targetId)
+                followState.value = followState.value.copy(items = currentItems)
             }
         }
     }
@@ -138,6 +194,8 @@ class FollowViewModel(
     }
 
 
-
+    fun loadNextFriend() {
+        viewModelScope.launch { friendPaginator.loadNextItems() }
+    }
 
 }

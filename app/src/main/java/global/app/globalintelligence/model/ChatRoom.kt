@@ -7,11 +7,11 @@ import kotlinx.serialization.Serializable
 data class ChatRoom(
     val chatId: String = "",
     val memberIds: List<String> = emptyList(),
+    val memberInfo: Map<String, UserBasicInfo> = emptyMap(),
     val lastMessage: String = "",
     val lastMessageTimestamp: Long = System.currentTimeMillis(),
-    val lastSendId: String = "",
-    val memberInfo: Map<String, UserBasicInfo> = emptyMap(),
-    val unReadCount: Map<String, Int> = emptyMap()
+    val unReadCount: Map<String, Int> = emptyMap(),
+    val onlineStatus: Map<String, Boolean> = emptyMap()
 )
 
 

@@ -7,9 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import global.app.globalintelligence.R
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,18 +23,19 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,14 +51,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -70,35 +67,47 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import global.app.globalintelligence.AppViewModelProvider
+import global.app.globalintelligence.model.Post
+import global.app.globalintelligence.model.Reel
+import global.app.globalintelligence.pagination.PaginationState
 import global.app.globalintelligence.ui.screens.posts.EmptyPostsState
 import global.app.globalintelligence.ui.screens.posts.PostCard
 import global.app.globalintelligence.ui.screens.posts.PostCommentSheet
-import global.app.globalintelligence.ui.screens.posts.PostTab
 import global.app.globalintelligence.ui.screens.posts.ProfileStatItem
 import global.app.globalintelligence.ui.theme.AppDimens
 import global.app.globalintelligence.ui.theme.gradient
 import kotlinx.coroutines.delay
-import okhttp3.internal.userAgent
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -107,7 +116,8 @@ import java.util.Locale
 
 enum class ProfileTabs(val title: String) {
     MY_POSTS("My Posts"),
-    LIKES("Liked")
+    LIKES("Liked"),
+    REELS("Reels")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -119,7 +129,7 @@ fun ProfileScreen(
     onPostClicked: (String, String) -> Unit,
     onProfileClicked: (String) -> Unit,
     navigateToFollow: (Boolean) -> Unit,
-    navigateToFriends: () -> Unit,
+    navigateToReel: (String) -> Unit = {},
     viewModel: ProfileLoginRegistrationViewModel = viewModel(factory = AppViewModelProvider.Factory)
 ) {
     val sheetState = rememberModalBottomSheetState()
@@ -127,13 +137,14 @@ fun ProfileScreen(
     var selectedPostImage by rememberSaveable { mutableStateOf("") }
     var selectedPostId by rememberSaveable { mutableStateOf("") }
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+  //  var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val userUiState by viewModel.userUiState.collectAsStateWithLifecycle()
     val basicInfo = userUiState.info
     val contact = userUiState.contact
     val preference = userUiState.preference
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
     val context = LocalContext.current
 
     var deleteAccount by rememberSaveable { mutableStateOf(false) }
@@ -145,37 +156,24 @@ fun ProfileScreen(
     ) { uri: Uri? ->
         viewModel.onImageSelected(uri)
     }
+    val pagerState = rememberPagerState(pageCount = { ProfileTabs.entries.size })
+    val scrollState = rememberScrollState()
 
-    LaunchedEffect(selectedTab, viewModel.currentUserId) {
-        if (viewModel.currentUserId.isNotBlank()) {
-            when (selectedTab) {
-                0 -> { viewModel.loadNextUserPost() }
-                1 -> { viewModel.loadNextUserLikedPost() }
-            }
+    LaunchedEffect(pagerState.currentPage) {
+        when (pagerState.currentPage) {
+            0 -> { viewModel.loadNextUserPost() }
+            1 -> { viewModel.loadNextUserLikedPost() }
+            2 -> { viewModel.loadNextUserReels() }
         }
     }
 
 
     val userPostState = viewModel.userPostState.value
-    val userLikedPostState = viewModel.userLikedPostState.value
 
-    val lazyStaggeredGridState = rememberLazyStaggeredGridState()
-    val shouldLoadMoreUserPost = remember {
-        derivedStateOf {
-            val totalItems = lazyStaggeredGridState.layoutInfo.totalItemsCount
-            val lastVisibleItem = lazyStaggeredGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisibleItem >= totalItems - 2 && totalItems > 0
-        }
-    }
 
     val commentState = viewModel.commentState.value
     val lazyListState = rememberLazyListState()
 
-    LaunchedEffect(shouldLoadMoreUserPost.value) {
-        if (shouldLoadMoreUserPost.value && !userPostState.isLoading && !userPostState.endReached) {
-            viewModel.loadNextUserPost()
-        }
-    }
 
     val shouldLoadMoreComment = remember {
         derivedStateOf {
@@ -205,8 +203,24 @@ fun ProfileScreen(
 
     val currentUser = viewModel.currentUserId
 
-    val friendState = viewModel.friendState.value
 
+
+    val collapsibleHeightPx = with(LocalDensity.current) { 320.dp.toPx() }
+    var headerOffsetHeightPx by remember { mutableStateOf(0f) }
+
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val delta = available.y
+                val newOffset = headerOffsetHeightPx + delta
+                headerOffsetHeightPx = newOffset.coerceIn(-collapsibleHeightPx, 0f)
+                return Offset.Zero
+            }
+        }
+    }
+
+
+    val coroutineScope = rememberCoroutineScope()
 
     if (deleteAccount) {
         GlobalAlert(
@@ -227,7 +241,7 @@ fun ProfileScreen(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection)) {
 
         PullToRefreshBox(
             isRefreshing = isRefreshing,
@@ -243,7 +257,7 @@ fun ProfileScreen(
                     CircularProgressIndicator(color = Color.Blue)
                 }
             } else {
-                Column(
+                Box (
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (isSettings) {
@@ -314,211 +328,182 @@ fun ProfileScreen(
                         }
                     }
 
-                    LazyVerticalStaggeredGrid (
-                        state = lazyStaggeredGridState,
-                        columns = StaggeredGridCells.Adaptive(AppDimens.dp_250),
-                        horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingSmall),
-                        verticalItemSpacing = AppDimens.paddingSmall,
-                        modifier = Modifier.fillMaxSize()
+                    Column(modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { translationY = headerOffsetHeightPx }
+                        .background(Color.White)
                     ) {
-                        item(span = StaggeredGridItemSpan.FullLine) {
-                            Column {
-                                ProfileImageAndSetting(
-                                    image = selectedImageUri?.toString() ?: basicInfo.profileImageUri,
-                                    onImageClicked = { selectedImageLauncher.launch("image/*") },
-                                    onLogoutClicked = {
-                                        viewModel.logOut(onLogoutComplete = { onLogoutClicked() })
-                                    },
-                                    onSettingClicked = onSettingClicked,
-                                    isSettings = isSettings
-                                )
-                                if (isSettings) {
-                                    Spacer(Modifier.height(40.dp))
-                                    ProfileBasicInfo(
-                                        fullName = basicInfo.fullName,
-                                        onFullNameChanged = { viewModel.onBasicFullNameChanged(it) },
-                                        userName = basicInfo.username,
-                                        onUsernameChanged = { viewModel.onUsernameChanged(it) },
-                                        bio = basicInfo.bio,
-                                        onBioChanged = { viewModel.onBioChanged(it) }
+                        ProfileImageAndSetting(
+                            image = selectedImageUri?.toString() ?: basicInfo.profileImageUri,
+                            onImageClicked = { selectedImageLauncher.launch("image/*") },
+                            onLogoutClicked = {
+                                viewModel.logOut(onLogoutComplete = { onLogoutClicked() })
+                            },
+                            onSettingClicked = onSettingClicked,
+                            isSettings = isSettings
+                        )
+                        if (isSettings) {
+                            Spacer(Modifier.height(40.dp))
+                            ProfileBasicInfo(
+                                fullName = basicInfo.fullName,
+                                onFullNameChanged = { viewModel.onBasicFullNameChanged(it) },
+                                userName = basicInfo.username,
+                                onUsernameChanged = { viewModel.onUsernameChanged(it) },
+                                bio = basicInfo.bio,
+                                onBioChanged = { viewModel.onBioChanged(it) }
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            ProfileContactInfo(
+                                email = contact.email,
+                                onEmailChanged = {},
+                                location = contact.location,
+                                onLocationChanged = { viewModel.onLocationChanged(it) },
+                                website = contact.website,
+                                onWebsiteChanged = { viewModel.onWebsiteChanged(it) }
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            ProfileSecurity(
+                                currentPassword = uiState.currentPassword,
+                                onCurrentPassword = { viewModel.onCurrentPasswordChanged(it) },
+                                newPassword = uiState.newPassword,
+                                onNewPassword = { viewModel.onNewPasswordChanged(it) },
+                                confirmPassword = uiState.confirmNewPassword,
+                                onConfirmPassword = { viewModel.onConfirmNewPasswordChanged(it) },
+                                onUpdatePassword = {
+                                    viewModel.updatePassword(onPasswordChanged = {
+                                        onSettingClicked()
+                                    })
+                                },
+                                isError = uiState.updatePasswordErrorMessage != null,
+                                isLoading = uiState.isPasswordChanging
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            ProfilePrivacy(
+                                privateAccount = preference.isPrivateAccount,
+                                onPrivateAccountChanged = { viewModel.onPrivateAccountChanged(it) },
+                                showActivity = preference.showActivityStatus,
+                                onShowActivityChanged = { viewModel.onShowActivityChanged(it) },
+                                pushNotication = preference.allowNotification,
+                                onPushNotificationChanged = { viewModel.onPushNotificationChanged(it) }
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            ProfileDangerZone(onDeleteAccount = { deleteAccount = !deleteAccount })
+                            Spacer(Modifier.height(20.dp))
+                        } else {
+                            ProfileNameAndInfo(
+                                userName = basicInfo.fullName,
+                                username = basicInfo.username,
+                                userBio = basicInfo.bio,
+                                dateJoined = dateJoined,
+                                userLocation = contact.location,
+                                userWebsite = contact.website,
+                                numberPost = userPostState.items.size,
+                                numberOfFollowers = userUiState.stats.followersCount,
+                                numberOfFollowing = userUiState.stats.followingCount,
+                                numberOfReels = uiState.totalReelCount,
+                                navigateToFollow = navigateToFollow
+                            )
+                            Spacer(Modifier.height(AppDimens.paddingMedium))
+                            HorizontalDivider(
+                                color = Color.Black.copy(0.1f),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Spacer(Modifier.height(AppDimens.paddingSmall))
+                            SecondaryTabRow(
+                                selectedTabIndex = pagerState.currentPage,
+                                containerColor = Color.White,
+                                indicator = {
+                                    TabRowDefaults.SecondaryIndicator(
+                                        modifier = Modifier.tabIndicatorOffset(
+                                            selectedTabIndex = pagerState.currentPage
+                                        ),
+                                        color = Color.Blue
                                     )
-                                    Spacer(Modifier.height(20.dp))
-                                    ProfileContactInfo(
-                                        email = contact.email,
-                                        onEmailChanged = {},
-                                        location = contact.location,
-                                        onLocationChanged = { viewModel.onLocationChanged(it) },
-                                        website = contact.website,
-                                        onWebsiteChanged = { viewModel.onWebsiteChanged(it) }
-                                    )
-                                    Spacer(Modifier.height(20.dp))
-                                    ProfileSecurity(
-                                        currentPassword = uiState.currentPassword,
-                                        onCurrentPassword = { viewModel.onCurrentPasswordChanged(it) },
-                                        newPassword = uiState.newPassword,
-                                        onNewPassword = { viewModel.onNewPasswordChanged(it) },
-                                        confirmPassword = uiState.confirmNewPassword,
-                                        onConfirmPassword = { viewModel.onConfirmNewPasswordChanged(it) },
-                                        onUpdatePassword = {
-                                            viewModel.updatePassword(onPasswordChanged = {
-                                                onSettingClicked()
-                                            })
+                                }
+                            ) {
+                                ProfileTabs.entries.forEachIndexed { index, tabs ->
+                                    Tab(
+                                        selected = pagerState.currentPage == index,
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage(
+                                                    index
+                                                )
+                                            }
                                         },
-                                        isError = uiState.updatePasswordErrorMessage != null,
-                                        isLoading = uiState.isPasswordChanging
-                                    )
-                                    Spacer(Modifier.height(20.dp))
-                                    ProfilePrivacy(
-                                        privateAccount = preference.isPrivateAccount,
-                                        onPrivateAccountChanged = { viewModel.onPrivateAccountChanged(it) },
-                                        showActivity = preference.showActivityStatus,
-                                        onShowActivityChanged = { viewModel.onShowActivityChanged(it) },
-                                        pushNotication = preference.allowNotification,
-                                        onPushNotificationChanged = { viewModel.onPushNotificationChanged(it) }
-                                    )
-                                    Spacer(Modifier.height(20.dp))
-                                    ProfileDangerZone(onDeleteAccount = { deleteAccount = !deleteAccount })
-                                    Spacer(Modifier.height(20.dp))
-                                } else {
-                                    ProfileNameAndInfo(
-                                        userName = basicInfo.fullName,
-                                        username = basicInfo.username,
-                                        userBio = basicInfo.bio,
-                                        dateJoined = dateJoined,
-                                        userLocation = contact.location,
-                                        userWebsite = contact.website,
-                                        numberPost = userPostState.items.size,
-                                        numberOfFollowers = userUiState.stats.followersCount,
-                                        numberOfFollowing = userUiState.stats.followingCount,
-                                        numberOfFriends = uiState.friendsCount,
-                                        navigateToFollow = navigateToFollow,
-                                        navigateToFriends = navigateToFriends
-                                    )
-                                    Spacer(Modifier.height(AppDimens.paddingMedium))
-                                    HorizontalDivider(
-                                        color = Color.Black.copy(0.1f),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Spacer(Modifier.height(AppDimens.paddingSmall))
-                                    SecondaryTabRow(
-                                        selectedTabIndex = selectedTab,
-                                        containerColor = Color.White,
-                                        indicator = {
-                                            TabRowDefaults.SecondaryIndicator(
-                                                modifier = Modifier.tabIndicatorOffset(selectedTabIndex = selectedTab),
-                                                color = Color.Blue
+                                        text = {
+                                            Text(
+                                                text = tabs.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = if (pagerState.currentPage == index) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = if (pagerState.currentPage == index) Color.Blue else Color.Gray
                                             )
                                         }
-                                    ) {
-                                        ProfileTabs.entries.forEachIndexed { index, tabs ->
-                                            Tab(
-                                                selected = selectedTab == index,
-                                                onClick = { selectedTab = index },
-                                                text = {
-                                                    Text(
-                                                        text = tabs.title,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = if (selectedTab == index) FontWeight.ExtraBold else FontWeight.Medium,
-                                                        color = if (selectedTab == index) Color.Blue else Color.Gray
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
                             }
                         }
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.fillMaxSize(),
+                        ) { pageIndex ->
 
-                        if (!isSettings) {
-                            when (selectedTab) {
+                            val topPadding = PaddingValues(top = 10.dp)
+                            when (pageIndex) {
+
                                 0 -> {
-                                    if (userPostState.items.isEmpty()) {
-                                        item { EmptyPostsState(category = ProfileTabs.entries[selectedTab].title) }
-                                    } else {
-                                        items(userPostState.items, key = {it.postId} ) { post ->
-                                            PostCard(
-                                                posts = post,
-                                                onPostClicked = { onPostClicked(post.postId, post.userId) },
-                                                onProfileClicked = {},
-                                                currentId = currentUser,
-                                                onLikesClicked = {
-                                                    viewModel.toggleLike(post.postId)
-                                                },
-                                                onCommentsClicked = {
-                                                    selectedPostId = post.postId
-                                                    viewModel.setPostId(post.postId)
-                                                    selectedPostImage = post.userId
-                                                    showBottomSheet = true
-                                                },
-                                                onRepostsClicked = {}
-                                            )
-                                        }
-                                    }
+                                    PostsTabContent(
+                                        onPostClicked = { postId, userId ->
+                                            onPostClicked(postId, userId)
+                                        },
+                                        onProfileClicked = {},
+                                        currentId = currentUser,
+                                        onLikesClicked = {
+                                            viewModel.toggleLike(it)
+                                        },
+                                        onCommentsClicked = { postId, userId ->
+                                            selectedPostId = postId
+                                            viewModel.setPostId(postId)
+                                            selectedPostImage = userId
+                                            showBottomSheet = true
+                                        },
+                                        onRepostsClick = {},
+                                        viewModel = viewModel,
+                                        padding = topPadding
+                                    )
 
-                                    if (userPostState.isLoading) {
-                                        item(span = StaggeredGridItemSpan.FullLine) {
-                                            CircularProgressIndicator(modifier = Modifier.padding(16.dp), color = Color.Blue)
-                                        }
-                                    }
-
-                                    if (userPostState.isInitialLoading) {
-                                        item {
-                                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier,
-                                                    color = Color.Blue
-                                                )
-                                            }
-                                        }
-                                    }
                                 }
 
                                 1 -> {
-                                    if (userLikedPostState.items.isEmpty()) {
-                                        item { EmptyPostsState(category = ProfileTabs.entries[selectedTab].title) }
-                                    } else {
-                                        items(userLikedPostState.items, key = {it.postId} ) { post ->
-                                            PostCard(
-                                                posts = post,
-                                                onPostClicked = { onPostClicked(post.postId, post.userId) },
-                                                onProfileClicked = {
-                                                    onProfileClicked(post.userId)
-                                                },
-                                                currentId = currentUser,
-                                                onLikesClicked = {
-                                                    viewModel.toggleLike(post.postId)
-                                                },
-                                                onCommentsClicked = {
-                                                    selectedPostId = post.postId
-                                                    viewModel.setPostId(post.postId)
-                                                    selectedPostImage = post.userId
-                                                    showBottomSheet = true
-                                                },
-                                                onRepostsClicked = {}
-                                            )
-                                        }
-                                    }
 
-                                    if (userLikedPostState.isLoading) {
-                                        item(span = StaggeredGridItemSpan.FullLine) {
-                                            CircularProgressIndicator(modifier = Modifier.padding(16.dp), color = Color.Blue)
-                                        }
-                                    }
-
-                                    if (userLikedPostState.isInitialLoading) {
-                                        item {
-                                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier,
-                                                    color = Color.Blue
-                                                )
-                                            }
-                                        }
-                                    }
+                                    LikedTabContent(
+                                        onPostClicked = { postId, userId ->
+                                            onPostClicked(postId, userId)
+                                        },
+                                        onProfileClicked = { onProfileClicked(it) },
+                                        currentId = currentUser,
+                                        onLikesClicked = {
+                                            viewModel.toggleLike(it)
+                                        },
+                                        onCommentsClicked = { postId, userId ->
+                                            selectedPostId = postId
+                                            viewModel.setPostId(postId)
+                                            selectedPostImage = userId
+                                            showBottomSheet = true
+                                        },
+                                        onRepostsClick = {},
+                                        viewModel = viewModel,
+                                        padding = topPadding
+                                    )
                                 }
+
+                                2 -> ReelsTabContent(viewModel, navigateToReel,
+                                    padding = topPadding)
                             }
                         }
                     }
+
                 }
             }
         }
@@ -558,6 +543,243 @@ fun ProfileScreen(
     }
 }
 
+@Composable
+private fun ReelsTabContent(viewModel: ProfileLoginRegistrationViewModel, onReelClick: (String) -> Unit, padding: PaddingValues) {
+
+    val reelState = viewModel.userReelState.value
+    val gridState = rememberLazyGridState()
+
+    val shouldLoadMore = remember {
+        derivedStateOf {
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= gridState.layoutInfo.totalItemsCount - 2
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore.value) {
+        if (shouldLoadMore.value && !reelState.isLoading && !reelState.endReached) {
+            viewModel.loadNextUserReels()
+        }
+    }
+
+    if (reelState.items.isEmpty() && !reelState.isInitialLoading) {
+        EmptyPostsState(category = "Reels")
+    } else {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+            contentPadding = padding
+        ) {
+            items(reelState.items, key = { it.reelId }) { reel ->
+                ReelGridItem(
+                    reel = reel,
+                    onClick = { onReelClick(reel.reelId) }
+                )
+            }
+
+            if (reelState.isLoading) {
+                item(span = { GridItemSpan(3) }) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                            .wrapContentWidth(Alignment.CenterHorizontally),
+                        color = Color.Blue
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LikedTabContent(
+    viewModel: ProfileLoginRegistrationViewModel,
+    onProfileClicked: (String) -> Unit,
+    onPostClicked: (String, String) -> Unit,
+    currentId: String,
+    onLikesClicked: (String) -> Unit,
+    onCommentsClicked: (String, String) -> Unit,
+    onRepostsClick: () -> Unit,
+    padding: PaddingValues
+) {
+
+    val postState = viewModel.userLikedPostState.value
+    val gridState = rememberLazyGridState()
+
+    val shouldLoadMore = remember {
+        derivedStateOf {
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= gridState.layoutInfo.totalItemsCount - 2
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore.value) {
+        if (shouldLoadMore.value && !postState.isLoading && !postState.endReached) {
+            viewModel.loadNextUserPost()
+        }
+    }
+
+    if (postState.items.isEmpty() && !postState.isInitialLoading) {
+        EmptyPostsState(category = "Liked")
+    } else {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(250.dp),
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+            contentPadding = padding
+        ) {
+            items(postState.items, key = { it.postId }) { post ->
+                PostCard(
+                    posts = post,
+                    onProfileClicked = { onProfileClicked(post.userId) },
+                    onPostClicked = { onPostClicked(post.postId, post.userId) },
+                    currentId = currentId,
+                    onLikesClicked = { onLikesClicked(post.postId) },
+                    onCommentsClicked = { onCommentsClicked(post.postId, post.userId) },
+                    onRepostsClicked = onRepostsClick,
+
+                )
+            }
+
+            if (postState.isLoading) {
+                item(span = { GridItemSpan(3) }) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                            .wrapContentWidth(Alignment.CenterHorizontally),
+                        color = Color.Blue
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostsTabContent(
+    viewModel: ProfileLoginRegistrationViewModel,
+    onProfileClicked: (String) -> Unit,
+    onPostClicked: (String, String) -> Unit,
+    currentId: String,
+    onLikesClicked: (String) -> Unit,
+    onCommentsClicked: (String, String) -> Unit,
+    onRepostsClick: () -> Unit,
+    padding: PaddingValues
+) {
+
+    val postState = viewModel.userPostState.value
+    val gridState = rememberLazyGridState()
+
+    val shouldLoadMore = remember {
+        derivedStateOf {
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= gridState.layoutInfo.totalItemsCount - 2
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore.value) {
+        if (shouldLoadMore.value && !postState.isLoading && !postState.endReached) {
+            viewModel.loadNextUserPost()
+        }
+    }
+
+    if (postState.items.isEmpty() && !postState.isInitialLoading) {
+        EmptyPostsState(category = "Post")
+    } else {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(250.dp),
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+            contentPadding = padding
+        ) {
+            items(postState.items, key = { it.postId }) { post ->
+                PostCard(
+                    posts = post,
+                    onProfileClicked = { onProfileClicked(post.userId) },
+                    onPostClicked = { onPostClicked(post.postId, post.userId) },
+                    currentId = currentId,
+                    onLikesClicked = { onLikesClicked(post.postId) },
+                    onCommentsClicked = { onCommentsClicked(post.postId, post.userId) },
+                    onRepostsClicked = onRepostsClick
+                )
+            }
+
+            if (postState.isLoading) {
+                item(span = { GridItemSpan(3) }) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                            .wrapContentWidth(Alignment.CenterHorizontally),
+                        color = Color.Blue
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ReelGridItem(
+    reel: Reel,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(0.65f)
+            .clip(RoundedCornerShape(4.dp))
+            .clickable { onClick() }
+    ) {
+        AsyncImage(
+            model = reel.thumbnailUrl,
+            contentDescription = null,
+            modifier = Modifier.size(300.dp),
+            contentScale = ContentScale.Crop
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomStart)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(0.6f))
+                    )
+                )
+                .padding(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(8.dp)) {
+                Icon(
+                    painter = painterResource(R.drawable.playfilled),
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = formatNumber(reel.likesCount),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlobalAlert(
@@ -585,12 +807,16 @@ fun GlobalAlert(
         modifier = modifier
     ) {
         Card(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = AppDimens.paddingLarge),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppDimens.paddingLarge),
             shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(containerColor = Color.White),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(AppDimens.paddingMedium),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(AppDimens.paddingMedium),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
@@ -601,7 +827,9 @@ fun GlobalAlert(
                             painter = painterResource(R.drawable.back),
                             contentDescription = stringResource(R.string.back),
                             tint = Color.Black,
-                            modifier = Modifier.size(AppDimens.iconMedium).padding(end = 8.dp)
+                            modifier = Modifier
+                                .size(AppDimens.iconMedium)
+                                .padding(end = 8.dp)
                         )
                     }
                     Text(
@@ -625,7 +853,10 @@ fun GlobalAlert(
                     enabled = !isLoading && secondsLeft == 0,
                     shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(containerColor = if (secondsLeft == 0)  Color.Blue else Color.Gray),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = AppDimens.paddingMedium)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = AppDimens.paddingMedium)
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
@@ -688,12 +919,12 @@ private fun ProfileNameAndInfo(
     numberPost: Int,
     numberOfFollowers: Int,
     numberOfFollowing: Int,
-    numberOfFriends: Int,
-    navigateToFriends: () -> Unit,
+    numberOfReels: Int,
     navigateToFollow: (Boolean) -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
             .padding(AppDimens.paddingMedium)
     ) {
         Text(
@@ -739,7 +970,7 @@ private fun ProfileNameAndInfo(
             modifier = Modifier.fillMaxWidth()
         ) {
             ProfileStatItem(numberPost, stringResource(R.string.posts), onClick = {})
-            ProfileStatItem(numberOfFriends, stringResource(R.string.friends), onClick = navigateToFriends)
+            ProfileStatItem(numberOfReels, stringResource(R.string.reels), onClick = {})
             ProfileStatItem(numberOfFollowers, stringResource(R.string.followers), onClick = { navigateToFollow(true)} )
             ProfileStatItem(numberOfFollowing, stringResource(R.string.followering), onClick = { navigateToFollow(false) })
         }
@@ -805,11 +1036,13 @@ private fun ProfileImageAndSetting(
     isSettings: Boolean
 ) {
     Box(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
             .height(220.dp)
     ) {
         Box(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
                 .height(160.dp)
                 .background(brush = gradient)
         )
@@ -836,7 +1069,10 @@ private fun ProfileImageAndSetting(
             }
             if (isSettings) {
                 Surface(
-                    modifier = Modifier.align(Alignment.BottomEnd).size(40.dp).offset(x = (-4).dp, y = (-4).dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(40.dp)
+                        .offset(x = (-4).dp, y = (-4).dp),
                     shape = CircleShape,
                     color = Color.Blue,
                     onClick = onImageClicked
@@ -880,7 +1116,9 @@ private fun ProfileImageAndSetting(
                 }
                 IconButton(
                     onClick = onLogoutClicked,
-                    modifier = Modifier.size(44.dp).background(Color(0xFFFFE5E5), shape = RoundedCornerShape(12.dp))
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(Color(0xFFFFE5E5), shape = RoundedCornerShape(12.dp))
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.logout),
@@ -949,7 +1187,9 @@ private fun ProfileSecurity(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(AppDimens.paddingMedium)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(AppDimens.paddingMedium)
                 ) {
                     Text(
                         text = stringResource(R.string.changePass),
@@ -1002,7 +1242,9 @@ private fun ProfileSecurity(
                             if (isLoading) {
                                 CircularProgressIndicator(
                                     color = Color.White,
-                                    modifier = Modifier.size(20.dp).padding(end = 5.dp)
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .padding(end = 5.dp)
                                 )
                             }
                             Text(
@@ -1136,7 +1378,9 @@ private fun ProfilePrivacyAndSwitch(
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth()) {
         Column(
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.weight(1f).padding(end = AppDimens.paddingSmall)
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = AppDimens.paddingSmall)
         ) {
             Text(
                 text = text,
@@ -1234,7 +1478,9 @@ private fun ProfileBasicInfo(
                style = MaterialTheme.typography.labelSmall,
                color = if (bio.length >= 150) Color.Red else Color.Gray,
                textAlign = TextAlign.End,
-               modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+               modifier = Modifier
+                   .fillMaxWidth()
+                   .padding(top = 4.dp)
            )
        }
     }
@@ -1287,7 +1533,9 @@ private fun ProfileContactInfo(
             Spacer(Modifier.height(AppDimens.paddingMedium))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 5.dp)
             ) {
                 Icon(
                     painter = painterResource(R.drawable.location),
@@ -1306,7 +1554,9 @@ private fun ProfileContactInfo(
             Spacer(Modifier.height(AppDimens.paddingMedium))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 5.dp)
             ) {
                 Icon(
                     painter = painterResource(R.drawable.link),

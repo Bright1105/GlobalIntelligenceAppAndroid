@@ -46,7 +46,8 @@ data class UserPreferences(
 data class UserStats(
     val followersCount: Int = 0,
     val followingCount: Int = 0,
-    val postsCount: Int = 0
+    val postsCount: Int = 0,
+    val reelsCount: Int = 0
 )
 
 @Serializable

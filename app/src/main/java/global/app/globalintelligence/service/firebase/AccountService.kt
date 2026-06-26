@@ -2,8 +2,6 @@ package global.app.globalintelligence.service.firebase
 
 import android.net.Uri
 import android.util.Log
-import androidx.compose.animation.core.snap
-import com.google.firebase.auth.EmailAuthCredential
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -11,21 +9,20 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.storage.FirebaseStorage
 import global.app.globalintelligence.model.UserProfile
 import kotlinx.coroutines.tasks.await
-import androidx.core.net.toUri
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.AggregateSource
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import global.app.globalintelligence.model.Comment
 import global.app.globalintelligence.model.FollowerItem
 import global.app.globalintelligence.model.NewCategory
 import global.app.globalintelligence.model.Post
+import global.app.globalintelligence.model.Reel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 
 sealed class AuthResult {
@@ -52,6 +49,8 @@ interface AccountService {
     suspend fun getUserProfileById(userId: String): UserProfile
     fun getUserPostById(postId: String): Flow<Post?>
 
+    suspend fun getUserReelsPaginated(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Reel, DocumentSnapshot>>>
+
 
     suspend fun saveCategory(category: NewCategory)
     suspend fun getCategories(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<NewCategory, DocumentSnapshot>>>
@@ -76,9 +75,23 @@ interface AccountService {
     suspend fun getFollowers(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>>
     suspend fun getFollowing(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>>
 
+
     suspend fun getFriendsCount(userId: String): Int
 
     suspend fun searchFollowers(userId: String, isFollowerTab: Boolean, query: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot>>>
+
+    suspend fun getReelsPaginated(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Reel, DocumentSnapshot>>>
+
+    suspend fun uploadReel(videoUri: Uri, thumbnail: Uri, caption: String): AuthResult
+
+    suspend fun toggleReelLike(reelId: String): AuthResult
+    suspend fun addCommentReel(reelId: String, text: String, parentCommentId: String): AuthResult
+    suspend fun getCommentReelPaginated(reelId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Comment, DocumentSnapshot>>>
+
+    suspend fun getReelById(reelId: String): Reel?
+
+    suspend fun getUserReelsCount(userId: String): Int
+
 }
 
 class AccountServiceImpl(
@@ -92,6 +105,8 @@ class AccountServiceImpl(
 
     override val userCreationTimestamp: Long?
         get() = auth.currentUser?.metadata?.creationTimestamp
+
+
 
     override suspend fun signIn(
         email: String,
@@ -361,6 +376,7 @@ class AccountServiceImpl(
         }
     }
 
+
     override suspend fun getFriendsCount(userId: String): Int {
         return try {
             val snapshot = firestore.collection(USER_PROFILE)
@@ -395,7 +411,7 @@ class AccountServiceImpl(
         return try {
             var query = firestore.collection(USER_PROFILE).document(myId)
                 .collection(FOLLOWING)
-                .whereEqualTo("isMutual", true)
+                .whereEqualTo("mutual", true)
                 .orderBy("username", Query.Direction.ASCENDING)
                 .limit(pageSize)
 
@@ -562,6 +578,30 @@ class AccountServiceImpl(
             val snapshot = query.get().await()
             val results = snapshot.documents.mapNotNull { doc ->
                 doc.toObject(Post::class.java)?.let { it to doc }
+            }
+            Result.success(results)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getUserReelsPaginated(
+        userId: String,
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?
+    ): Result<List<Pair<Reel, DocumentSnapshot>>> {
+        return try {
+            var query = firestore.collection(REELS).whereEqualTo("userId", userId)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(pageSize)
+
+            if (lastDocument != null) {
+                query = query.startAfter(lastDocument)
+            }
+
+            val snapshot = query.get().await()
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(Reel::class.java)?.let { it to doc }
             }
             Result.success(results)
         } catch (e: Exception) {
@@ -742,8 +782,179 @@ class AccountServiceImpl(
     }
 
 
+    override suspend fun getReelsPaginated(
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?
+    ): Result<List<Pair<Reel, DocumentSnapshot>>> {
+        return try {
+            var query = firestore.collection(REELS)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(pageSize)
 
+            if (lastDocument != null) query = query.startAfter(lastDocument)
 
+            val snapshot = query.get().await()
+            val results = snapshot.documents.mapNotNull { it.toObject(Reel::class.java)?.let { reel -> reel to it } }
+            Result.success(results)
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    override suspend fun uploadReel(
+        videoUri: Uri,
+        thumbnail: Uri,
+        caption: String
+    ): AuthResult {
+        val user = currentUser ?: return AuthResult.Error("Login required")
+        val reelId = UUID.randomUUID().toString()
+
+        return try {
+            val videoRef = firebaseStorage.reference.child("reels_videos/$reelId.mp4")
+            videoRef.putFile(videoUri).await()
+            val videoUriString = videoRef.downloadUrl.await().toString()
+
+            val thumbRef = firebaseStorage.reference.child("reels_thumbs/$reelId.jpg")
+            thumbRef.putFile(thumbnail).await()
+            val thumbUriString = thumbRef.downloadUrl.await().toString()
+
+            val profile = getUserProfile()
+
+            firestore.runTransaction { transaction ->
+
+                val userRef = firestore.collection(USER_PROFILE).document(user.uid)
+                val reelRef = firestore.collection(REELS).document(reelId)
+
+                val userSnapshot = transaction.get(userRef)
+                val currentReelCount = userSnapshot.getLong("stats.reelsCount") ?: 0L
+
+                val reel = Reel(
+                    reelId = reelId,
+                    userId = user.uid,
+                    userName = profile.info.username,
+                    userProfilePic = profile.info.profileImageUri,
+                    videoUrl = videoUriString,
+                    thumbnailUrl = thumbUriString,
+                    caption = caption,
+                    timestamp = System.currentTimeMillis()
+                )
+
+                transaction.set(reelRef, reel)
+                transaction.update(userRef, "stats.reelsCount", currentReelCount + 1)
+
+            }.await()
+
+            AuthResult.Success
+        } catch (e: Exception) {
+            AuthResult.Error(e.localizedMessage ?: "upload failed")
+        }
+    }
+
+    override suspend fun toggleReelLike(reelId: String): AuthResult {
+        val userId = currentUser?.uid ?: return AuthResult.Error("Login required")
+        val reelRef = firestore.collection(REELS).document(reelId)
+
+        return try {
+            firestore.runTransaction { transaction ->
+                val snapshot = transaction.get(reelRef)
+                val likedBy = snapshot.get("likedBy") as? List<String> ?: emptyList()
+
+                if (likedBy.contains(userId)) {
+                    transaction.update(reelRef, "likedBy", likedBy - userId)
+                    transaction.update(reelRef, "likesCount", (likedBy.size - 1).coerceAtLeast(0))
+                } else {
+                    transaction.update(reelRef, "likedBy", likedBy + userId)
+                    transaction.update(reelRef, "likesCount", likedBy.size + 1)
+                }
+            }.await()
+            AuthResult.Success
+        } catch (e: Exception) {
+            AuthResult.Error(e.localizedMessage ?: "Failed to update like")
+        }
+    }
+
+    override suspend fun addCommentReel(
+        reelId: String,
+        text: String,
+        parentCommentId: String
+    ): AuthResult {
+        val user = currentUser ?: return AuthResult.Error("Not authenticated")
+        val userProfile = getUserProfile()
+        return try {
+            val reelRef = firestore.collection(REELS).document(reelId)
+            val commentRef = firestore.collection(COMMENTS).document()
+
+            val comment = Comment(
+                commentId = commentRef.id,
+                postId = reelId,
+                parentCommentId = parentCommentId,
+                userId = user.uid,
+                userName = userProfile.info.username,
+                userProfilePic = userProfile.info.profileImageUri,
+                text = text,
+                timestamp = System.currentTimeMillis()
+            )
+
+            firestore.runTransaction { transaction ->
+
+                val postSnapshot = transaction.get(reelRef)
+                if (!postSnapshot.exists()) {
+                    throw Exception("Reel no longer exists")
+                }
+
+                val currentCount = postSnapshot.getLong("commentCount") ?: 0L
+
+                transaction.set(commentRef, comment)
+
+                transaction.update(reelRef, "commentCount", currentCount + 1)
+
+                null
+            }.await()
+            AuthResult.Success
+        } catch (e: Exception) {
+            AuthResult.Error(e.localizedMessage ?: "Failed to add comment")
+        }
+    }
+
+    override suspend fun getCommentReelPaginated(
+        reelId: String,
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?
+    ): Result<List<Pair<Comment, DocumentSnapshot>>> {
+        return try {
+            var query = firestore.collection(COMMENTS).whereEqualTo("postId", reelId)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(pageSize)
+
+            if (lastDocument != null) {
+                query = query.startAfter(lastDocument)
+            }
+
+            val snapshot = query.get().await()
+            val results = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(Comment::class.java)?.let { it to doc }
+            }
+            Result.success(results)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getReelById(reelId: String): Reel? {
+        return try {
+            val snapshot = firestore.collection(REELS).document(reelId).get().await()
+            snapshot.toObject(Reel::class.java)
+        } catch (e: Exception) { null }
+    }
+
+    override suspend fun getUserReelsCount(userId: String): Int {
+        return try {
+            val snapshot = firestore.collection(REELS)
+                .whereEqualTo("userId", userId)
+                .count()
+                .get(AggregateSource.SERVER)
+                .await()
+            snapshot.count.toInt()
+        } catch (e: Exception) { 0 }
+    }
 
     companion object {
         const val USER_PROFILE = "userProfile"
@@ -754,6 +965,7 @@ class AccountServiceImpl(
         const val NEWCATEGORY = "categories"
         const val FOLLOWING = "following"
         const val FOLLOWERS = "followers"
+        const val REELS = "reels"
     }
 
 }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -401,15 +402,21 @@ fun PostCommentSheet(
     onCancelReply: () -> Unit,
     lazyListState: LazyListState,
     paginatorLoading: Boolean,
-    fetching: Boolean
+    fetching: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val milkWhite = Color(0xFFF0F2F5)
 
     val topLevelComments = remember(comments) { comments.filter { it.parentCommentId.isNullOrEmpty() }}
 
+    val repliesMap = remember(comments) {
+        comments.filter { !it.parentCommentId.isNullOrEmpty() }
+            .groupBy { it.parentCommentId }
+    }
+
     var isReplying by rememberSaveable { mutableStateOf(false) }
     ModalBottomSheet(
-        modifier = Modifier,
+        modifier = modifier,
         onDismissRequest = onDismiss,
         sheetState = state,
         containerColor = Color.White,
@@ -438,103 +445,89 @@ fun PostCommentSheet(
                     )
                 }
                 IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(AppDimens.iconMedium)
+                    onClick = onDismiss
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.cancelr),
-                        contentDescription = stringResource(R.string.remove),
+                        contentDescription = stringResource(R.string.close),
                         tint = Color.Gray,
-                        modifier = Modifier.size(AppDimens.iconMedium)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
             HorizontalDivider(color = Color.LightGray.copy(0.3f))
 
-            if (!comments.isEmpty() && !fetching) {
-                LazyColumn(
-                    state = lazyListState,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(vertical = AppDimens.paddingSmall)
-                ) {
-                    items(topLevelComments, key = { it.commentId }) { parent ->
-                        CommentItem(
-                            comment = parent,
-                            onReplyClick = onReplyClicked,
-                            onLikeClick = onLikeClicked,
-                            currentUserId = currentUserId,
-                            showReplyButton = true,
-                            onImageClick = onImageClick,
-                            isReplying = replyingToCommentId == parent.commentId,
-                            userComment = userReply,
-                            userCommentChanged = userReplyChanged,
-                            onSendClicked = onSendReplyClick,
-                            isLoading = isLoading,
-                            onCancelReply = onCancelReply,
-                            replyToUsername = parent.userName
-                        )
-
-                        val replies = comments.filter { it.parentCommentId == parent.commentId }
-
-
-                        replies.forEach { reply ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().padding(start = 48.dp)
-                            ) {
+            Box(modifier = Modifier.weight(1f)) {
+                if (fetching) {
+                    CircularProgressIndicator(
+                        color = Color.Blue,
+                        modifier = Modifier.align(Alignment.Center).size(30.dp)
+                    )
+                } else if (comments.isEmpty()) {
+                    EmptyPostsState(message = stringResource(R.string.no_comments_yet), "")
+                } else {
+                    LazyColumn(
+                        state = lazyListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 16.dp)
+                    ) {
+                        topLevelComments.forEach { parent ->
+                            item(key = parent.commentId) {
                                 CommentItem(
-                                    comment = reply,
+                                    comment = parent,
                                     onReplyClick = onReplyClicked,
                                     onLikeClick = onLikeClicked,
                                     currentUserId = currentUserId,
-                                    showReplyButton = false,
+                                    showReplyButton = true,
                                     onImageClick = onImageClick,
-                                    isReplying = replyingToCommentId == reply.commentId,
-                                    userComment = userComment,
-                                    userCommentChanged = userCommentChanged,
+                                    isReplying = replyingToCommentId == parent.commentId,
+                                    userComment = userReply,
+                                    userCommentChanged = userReplyChanged,
                                     onSendClicked = onSendReplyClick,
                                     isLoading = isLoading,
                                     onCancelReply = onCancelReply,
-                                    replyToUsername = reply.userName,
-                                    imageSize = 35.dp,
-                                    startDp = 30.dp
+                                    replyToUsername = parent.userName
                                 )
+                            }
+
+                            val replies = repliesMap[parent.commentId] ?: emptyList()
+                            items(replies, key = { it.commentId}) { reply ->
+                                Box(modifier = Modifier.padding(start = 48.dp)) {
+                                    CommentItem(
+                                        comment = reply,
+                                        onReplyClick = onReplyClicked,
+                                        onLikeClick = onLikeClicked,
+                                        currentUserId = currentUserId,
+                                        showReplyButton = false,
+                                        onImageClick = onImageClick,
+                                        isReplying = replyingToCommentId == reply.commentId,
+                                        userComment = userComment,
+                                        userCommentChanged = userCommentChanged,
+                                        onSendClicked = onSendReplyClick,
+                                        isLoading = isLoading,
+                                        onCancelReply = onCancelReply,
+                                        replyToUsername = reply.userName,
+                                        imageSize = 35.dp,
+                                        startDp = 30.dp
+                                    )
+                                }
                             }
                         }
 
-
-                    }
-
-                    if (paginatorLoading) {
-                        item {
-                            CircularProgressIndicator(
-                                color = Color.Blue,
-                                modifier = Modifier.padding(16.dp).size(30.dp)
-                            )
+                        if (paginatorLoading) {
+                            item {
+                                CircularProgressIndicator(
+                                    color = Color.Blue,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(16.dp)
+                                        .wrapContentWidth(Alignment.CenterHorizontally)
+                                        .size(24.dp)
+                                )
+                            }
                         }
                     }
                 }
-            } else if (fetching) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    CircularProgressIndicator(
-                        color = Color.Blue,
-                        modifier = Modifier.padding(16.dp).size(30.dp)
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    EmptyPostsState(message = stringResource(R.string.no_comments_yet), "")
-                }
             }
-
             PostComment(
                 image = currentUserPic,
                 value = userComment,

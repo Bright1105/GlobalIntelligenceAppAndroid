@@ -5,6 +5,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.firestore.DocumentSnapshot
 import global.app.globalintelligence.RegistrationLogin
@@ -12,6 +13,7 @@ import global.app.globalintelligence.Stories
 import global.app.globalintelligence.model.Comment
 import global.app.globalintelligence.model.FollowerItem
 import global.app.globalintelligence.model.Post
+import global.app.globalintelligence.model.Reel
 import global.app.globalintelligence.model.UserBasicInfo
 import global.app.globalintelligence.model.UserContactInfo
 import global.app.globalintelligence.model.UserPreferences
@@ -90,7 +92,7 @@ data class RegistrationUiState(
     val userReply: String = "",
 
 
-    val friendsCount: Int = 0
+    val totalReelCount: Int = 0
 )
 
 
@@ -141,47 +143,41 @@ class ProfileLoginRegistrationViewModel(
     var friendState = mutableStateOf(PaginationState<FollowerItem>())
         private set
 
-    private val friendPaginator = DefaultPaginator(
+    var userReelState = mutableStateOf(PaginationState<Reel>())
+        private set
+
+    private val userReelsPaginator = DefaultPaginator(
         initialKey = null as DocumentSnapshot?,
         onLoadUpdated = { loading, initial ->
-            friendState.value = friendState.value.copy(isLoading = loading, isInitialLoading = initial)
+            userReelState.value = userReelState.value.copy(isLoading = loading, isInitialLoading = initial)
         },
         onRequest = { lastDoc ->
-            accountService.getFriends(pageSize = 20, lastDocument = lastDoc)
+            accountService.getUserReelsPaginated(currentUserId, pageSize = 12, lastDocument = lastDoc)
         },
         getNextKey = { it.lastOrNull()?.second },
-        onError = { friendState.value = friendState.value.copy(error = it?.localizedMessage) },
-        onSuccess = { newFriends, _ ->
-            friendState.value = friendState.value.copy(
-                items = friendState.value.items + newFriends.map { it.first },
-                endReached = newFriends.isEmpty()
+        onError = { userReelState.value = userReelState.value.copy(error = it?.localizedMessage) },
+        onSuccess = { newReels, _ ->
+            userReelState.value = userReelState.value.copy(
+                items = userReelState.value.items + newReels.map { it.first },
+                endReached = newReels.isEmpty()
             )
         }
     )
 
-    init {
-        viewModelScope.launch {
+    fun loadNextUserReels() {
+        if (userReelState.value.endReached || userReelState.value.isLoading) return
+        viewModelScope.launch { userReelsPaginator.loadNextItems() }
+    }
 
-            if (currentUserId.isNotBlank()) {
-                try {
-                    val totalFriends = accountService.getFriendsCount(currentUserId)
-                    _uiState.update { it.copy(
-                        friendsCount = totalFriends
-                    ) }
-                } catch (e: Exception) {
-                    // 3. Optional: Handle error state
-                }
-            }
+    fun getReelsCount() {
+        viewModelScope.launch {
+            val count = accountService.getUserReelsCount(currentUserId)
+            _uiState.update { it.copy(totalReelCount = count) }
         }
     }
 
-    fun loadFriends(isRefresh: Boolean = false) {
-        if (isRefresh) {
-            friendPaginator.reset()
-
-            friendState.value = PaginationState()
-        }
-        viewModelScope.launch { friendPaginator.loadNextItems() }
+    init {
+        getReelsCount()
     }
 
     private val userLikedPostPaginator = DefaultPaginator(

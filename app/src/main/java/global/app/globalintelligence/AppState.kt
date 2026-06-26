@@ -14,13 +14,21 @@ class AppState(
     val navController: NavHostController,
 ) {
 
-    fun showTopAndBottomBar(currentDestination: NavDestination?): Boolean {
+    fun showBottomBar(currentDestination: NavDestination?): Boolean {
         return currentDestination?.let { destination ->
-            destination.hasRoute<Stories>() || destination.hasRoute<Posts>() || destination.hasRoute<Chat>() || destination.hasRoute<About>()
+            destination.hasRoute<Stories>() || destination.hasRoute<Posts>() || destination.hasRoute<Reels>() || destination.hasRoute<Notification>()
                     || destination.hasRoute<Profile>()
         }?: false
 
     }
+    fun showTopBar(currentDestination: NavDestination?): Boolean {
+        return currentDestination?.let { destination ->
+            destination.hasRoute<Stories>() || destination.hasRoute<Posts>() || destination.hasRoute<Notification>()
+                    || destination.hasRoute<Profile>()
+        }?: false
+
+    }
+
 
     fun popUp() {
         navController.popBackStack()

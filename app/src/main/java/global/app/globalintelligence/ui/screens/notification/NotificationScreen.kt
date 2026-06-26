@@ -1,4 +1,4 @@
-package global.app.globalintelligence.ui.screens.about
+package global.app.globalintelligence.ui.screens.notification
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,12 +10,12 @@ import androidx.compose.ui.Modifier
 
 
 @Composable
-fun AboutScreen() {
+fun NotificationScreen() {
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(text = "About")
+        Text(text = "Notification Screen")
     }
 }

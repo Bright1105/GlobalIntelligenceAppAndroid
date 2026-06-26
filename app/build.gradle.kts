@@ -93,6 +93,12 @@ dependencies {
     implementation(libs.credentials.auth)
     implementation(libs.credentials)
 
+    //Exo player
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.dash)
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.ui.compose.material3)
+
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

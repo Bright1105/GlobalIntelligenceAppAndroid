@@ -95,4 +95,15 @@
     <string name="friends">Friends</string>
     <string name="searchUsers">Search users...</string>
     <string name="search">Search</string>
+    <string name="reels">Reels</string>
+    <string name="create">Create</string>
+    <string name="createReel">Create Reel</string>
+    <string name="video">Video</string>
+    <string name="uploadAV">Upload a Video</string>
+    <string name="videoSec"><![CDATA[MP4 <up to 60 seconds>]]></string>
+    <string name="chooseFromD">Choose from device</string>
+    <string name="changeV">Change Video</string>
+    <string name="mute">mute</string>
+    <string name="unmute">Unmute</string>
+    <string name="close">Close</string>
 </resources>

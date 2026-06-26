@@ -72,13 +72,17 @@ import io.ktor.client.plugins.api.Send
 fun FollowItemScreen(
     viewModel: FollowViewModel,
     onBackClicked: () -> Unit,
+    isFriend: Boolean,
     onUserClicked: (String) -> Unit
 ) {
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val followState = viewModel.followState.value
+    val friendsState = viewModel.friendState.value
 
     val displayList = viewModel.filteredItems.value
+
+    val displayFriends = viewModel.filterFriends.value
 
     val lazyStaggeredGridState = rememberLazyStaggeredGridState()
 
@@ -91,9 +95,16 @@ fun FollowItemScreen(
     }
 
     LaunchedEffect(shouldLoadMoreFollow.value) {
-        if (shouldLoadMoreFollow.value && !followState.isLoading && !followState.endReached) {
-            viewModel.loadNextFollow()
+        if (isFriend) {
+            if (shouldLoadMoreFollow.value && !friendsState.isLoading && !friendsState.endReached) {
+                viewModel.loadNextFriend()
+            }
+        } else {
+            if (shouldLoadMoreFollow.value && !followState.isLoading && !followState.endReached) {
+                viewModel.loadNextFollow()
+            }
         }
+
     }
 
     val snackBarHostState = remember { SnackbarHostState() }
@@ -105,7 +116,11 @@ fun FollowItemScreen(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.loadNextFollow()
+        if (isFriend) {
+            viewModel.loadNextFriend()
+        } else {
+            viewModel.loadNextFollow()
+        }
     }
 
     Scaffold(
@@ -115,7 +130,11 @@ fun FollowItemScreen(
                 CenterAlignedTopAppBar(
                     title = {
                         Text(
-                            text = if (uiState.isFollower) stringResource(R.string.followers) else stringResource(R.string.following),
+                            text = if (isFriend) {
+                                stringResource(R.string.friends)
+                            } else {
+                                if (uiState.isFollower) stringResource(R.string.followers) else stringResource(R.string.following)
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color.Black
@@ -138,9 +157,18 @@ fun FollowItemScreen(
 
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             PullToRefreshBox(
-                isRefreshing = followState.isLoading && followState.items.isNotEmpty(),
+                isRefreshing = if (isFriend) {
+                    friendsState.isLoading && friendsState.items.isNotEmpty()
+                } else {
+                    followState.isLoading && followState.items.isNotEmpty()
+                },
                 onRefresh = {
-                    viewModel.getFollow()
+                    if (isFriend) {
+                        viewModel.loadFriends(friendsState.isLoading && friendsState.items.isNotEmpty())
+                    } else {
+                        viewModel.getFollow()
+                    }
+
                 },
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -179,7 +207,7 @@ fun FollowItemScreen(
                         }
                     }
 
-                    if (followState.items.isEmpty() && !followState.isInitialLoading) {
+                    if (displayList.isEmpty() && !followState.isInitialLoading) {
                         item(span = StaggeredGridItemSpan.FullLine) {
                             EmptyPostsState(message = if (uiState.isFollower) "No followers" else "You aren't followed",category = "")
                         }
@@ -195,7 +223,7 @@ fun FollowItemScreen(
                             }
                         }
                     } else {
-                        items(displayList, key = {it.username} ) { follow ->
+                        items(displayList, key = {it.userId} ) { follow ->
                             FollowImageAndText(
                                 item = follow,
                                 onFollowClick = { viewModel.toggleFollow(follow.userId) },
