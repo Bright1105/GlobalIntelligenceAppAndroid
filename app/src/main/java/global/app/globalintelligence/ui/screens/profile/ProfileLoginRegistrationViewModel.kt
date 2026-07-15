@@ -92,7 +92,8 @@ data class RegistrationUiState(
     val userReply: String = "",
 
 
-    val totalReelCount: Int = 0
+    val totalReelCount: Int = 0,
+    val passwordRequirements: PasswordRequirements = PasswordRequirements()
 )
 
 
@@ -103,7 +104,7 @@ data class UserInformation(
     val stats: UserStats = UserStats(),
     val isProfileChanged: Boolean = false,
     val isProfileSaving: Boolean = false,
-    val isLoading: Boolean = false,
+    val isLoading: Boolean = true,
     val isImageSaving: Boolean = false
 )
 
@@ -163,6 +164,8 @@ class ProfileLoginRegistrationViewModel(
             )
         }
     )
+
+    fun updateFcmToken(token: String) { viewModelScope.launch { accountService.updateFromToken(token) }}
 
     fun loadNextUserReels() {
         if (userReelState.value.endReached || userReelState.value.isLoading) return
@@ -724,12 +727,8 @@ class ProfileLoginRegistrationViewModel(
     }
 
     fun onPasswordChanged(pass: String) {
-        val error = when {
-            pass.length < 6 -> "Password must be at least 6 characters"
-            else -> null
-        }
-        _uiState.update { it.copy(password = pass, passwordError = error) }
-        validateConfirmPassword(_uiState.value.confirmPassword)
+        val requirements = PasswordValidator.validate(pass)
+        _uiState.update { it.copy(password = pass, passwordError = null, passwordRequirements = requirements) }
     }
 
     fun onConfirmPasswordChanged(pass: String) {
@@ -748,13 +747,20 @@ class ProfileLoginRegistrationViewModel(
         _uiState.update { it.copy(agreeTerms = agree) }
     }
 
+    fun isProfileComplete(userProfile: UserProfile): Boolean {
+        return userProfile.info.username.isNotBlank() &&
+                userProfile.info.fullName.isNotBlank() &&
+                userProfile.info.profileImageUri != null
+    }
+
     // Check if the button should be enabled
     fun isFormValid(): Boolean {
         val state = _uiState.value
         return if (state.isSignInMode) {
-            state.email.isNotBlank() && state.password.isNotBlank() && state.emailError == null && state.passwordError == null
+            state.email.isNotBlank() && state.password.isNotBlank()
         } else {
-            state.fullName.isNotBlank() && state.email.isNotBlank() &&
+           state.email.isNotBlank() &&
+                    state.passwordRequirements.isValid &&
                     state.password.isNotBlank() && state.confirmPassword.isNotBlank() &&
                     state.agreeTerms && state.emailError == null &&
                     state.passwordError == null && state.confirmPasswordError == null
@@ -797,6 +803,8 @@ class ProfileLoginRegistrationViewModel(
             }
         }
     }
+
+
 
     fun clearErrorMessage() {
         _uiState.update { it.copy(signErrorMessage = null) }

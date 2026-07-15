@@ -106,4 +106,25 @@
     <string name="mute">mute</string>
     <string name="unmute">Unmute</string>
     <string name="close">Close</string>
+    <string name="PasswordMust">Password must contain:</string>
+    <string name="passwordR">Password Requirement met for</string>
+    <string name="passwordRN">Password Requirement not met for</string>
+    <string name="passwordC">At least 8 characters</string>
+    <string name="passwordNC">Number of characters</string>
+    <string name="passwordUL">One uppercase letter</string>
+    <string name="passwordN">One Number</string>
+    <string name="passwordS">One special character (@, #, !, etc.)</string>
+    <string name="completeProfile">Welcome! please finish setting up your profile to start exploring.</string>
+    <string name="translate">Translate</string>
+    <string name="previousT">PREVIOUS TRANSLATIONS</string>
+    <string name="clearAll">Clear all</string>
+    <string name="translateA">Translate to another language</string>
+    <string name="useThis">Use this</string>
+    <string name="aiSu">AI Suggest</string>
+    <string name="aiSus">AI Suggestions</string>
+    <string name="generate">Generate</string>
+    <string name="targetL">Target Length</string>
+    <string name="premiumS">Premium Streaming Service</string>
+    <string name="ads">Ads</string>
+    <string name="earnC">Earn Credits</string>
 </resources>

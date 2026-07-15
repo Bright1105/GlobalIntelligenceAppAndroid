@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.R
+import global.app.globalintelligence.ui.screens.common.GlobalTranslate
 import global.app.globalintelligence.ui.screens.profile.GlobalTextField
 import global.app.globalintelligence.ui.theme.AppDimens
 
@@ -195,6 +197,36 @@ fun PostDetails(
                     )
                 }
                 item {
+                    GlobalTranslate(
+                        languages = uiState.availableLanguages,
+                        isOpen = {
+                            viewModel.loadLanguages()
+                            viewModel.clearOnlyCurrentTranslation()
+                        },
+                        onTranslate = { source, target ->
+                            viewModel.translateText(
+                                postId = postById.postId,
+                                text = postById.content,
+                                targetName = target.name,
+                                targetCode = target.code,
+                                sourceName = source?.name,
+                            )
+                        },
+                        loadLanguage = uiState.loadLanguages,
+                        translating = uiState.translationLoading,
+                        isPreviousTranslationAllowed = uiState.previousTranslations.isNotEmpty(),
+                        history = uiState.previousTranslations,
+                        currentTranslation = uiState.currentTranslation,
+                        onClearAll = {
+                            viewModel.clearAllMyTranslations(postById.postId)
+                        },
+                        onChipClick = {
+                            viewModel.updateCurrentTranslation(it)
+                        },
+                        onTranslateAnother = { viewModel.clearCurrentTranslation() },
+                        clearing = uiState.clearingTranslations
+                    )
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         text = postById.content,
                         style = MaterialTheme.typography.bodyLarge,

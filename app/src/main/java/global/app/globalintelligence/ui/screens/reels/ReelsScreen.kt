@@ -115,7 +115,8 @@ fun ReelsScreen(
     onImageClicked: (String) -> Unit = {},
     onUploadSuccess: () -> Unit = {},
     onCreateReel: () -> Unit = {},
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    reelId: String? = null
 ) {
     val state = viewModel.reelState.value
     val pagerState = rememberPagerState(pageCount = { state.items.size })
@@ -123,6 +124,12 @@ fun ReelsScreen(
     LaunchedEffect(pagerState.currentPage) {
         if (pagerState.currentPage >= state.items.size - 2) {
             viewModel.loadNextReels()
+        }
+    }
+
+    LaunchedEffect(state.items.firstOrNull()?.reelId) {
+        if (state.items.isNotEmpty() && pagerState.currentPage != 0) {
+            pagerState.animateScrollToPage(0)
         }
     }
 
@@ -189,7 +196,13 @@ fun ReelsScreen(
                     } else {
                         VerticalPager(
                             state = pagerState,
-                            key = { state.items[it].reelId },
+                            key = { index ->
+                                if (index < state.items.size) {
+                                    state.items[index].reelId
+                                } else {
+                                    "loading_$index"
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(Color.Black),
@@ -198,51 +211,53 @@ fun ReelsScreen(
                             pageSpacing = 0.dp,
                             userScrollEnabled = true
                         ) { page ->
-                            val reel = state.items[page]
+                            if (page < state.items.size) {
+                                val reel = state.items[page]
 
-                            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                            val scale = lerp(0.9f, 1f, 1f - pageOffset.absoluteValue.coerceIn(0f, 1f))
-                            val alpha = lerp(0.5f, 1f, 1f - pageOffset.absoluteValue.coerceIn(0f, 1f))
-                            Box(modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    this.scaleX = scale as Float
-                                    this.scaleY = scale
-                                    this.alpha = alpha as Float
+                                val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                                val scale = lerp(0.9f, 1f, 1f - pageOffset.absoluteValue.coerceIn(0f, 1f))
+                                val alpha = lerp(0.5f, 1f, 1f - pageOffset.absoluteValue.coerceIn(0f, 1f))
+                                Box(modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        this.scaleX = scale as Float
+                                        this.scaleY = scale
+                                        this.alpha = alpha as Float
+                                    }
+                                ) {
+                                    ReelPlayer(
+                                        viewModel = viewModel,
+                                        reel = reel,
+                                        isActive = pagerState.currentPage == page,
+                                        onPlay = { viewModel.togglePlayPause() }
+                                    )
+
+                                    ReelOverlay(
+                                        reel = reel,
+                                        onLike = { viewModel.onLikeClick(it) },
+                                        onComment = {
+                                            selectedReelId = reel.reelId
+                                            selectedReelUserId = reel.userId
+                                            selectedReelImageUri = reel.userProfilePic ?: ""
+                                            viewModel.setCommentId(reelId = reel.reelId)
+                                            showBottomSheet = true
+                                        },
+                                        onReshare = {
+                                            //set up the assetlinks.json file
+                                            val shareLink = "https://globalintelligence.app/reels/${reel.reelId}"
+                                            val shareText = "Check out this reel from ${reel.userName} on Global Intelligence: $shareLink"
+
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                            }
+                                            context.startActivity(Intent.createChooser(intent, "Share Reel"))
+                                        },
+                                        onImageClicked = { onImageClicked(reel.userId) },
+                                        onFollow = { viewModel.onFollowClick(it) },
+                                        currentUserId = viewModel.currentUserId
+                                    )
                                 }
-                            ) {
-                                ReelPlayer(
-                                    viewModel = viewModel,
-                                    reel = reel,
-                                    isActive = pagerState.currentPage == page,
-                                    onPlay = { viewModel.togglePlayPause() }
-                                )
-
-                                ReelOverlay(
-                                    reel = reel,
-                                    onLike = { viewModel.onLikeClick(it) },
-                                    onComment = {
-                                        selectedReelId = reel.reelId
-                                        selectedReelUserId = reel.userId
-                                        selectedReelImageUri = reel.userProfilePic ?: ""
-                                        viewModel.setCommentId(reelId = reel.reelId)
-                                        showBottomSheet = true
-                                    },
-                                    onReshare = {
-                                        //set up the assetlinks.json file
-                                        val shareLink = "https://globalintelligence.app/reels/${reel.reelId}"
-                                        val shareText = "Check out this reel from ${reel.userName} on Global Intelligence: $shareLink"
-
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, shareText)
-                                        }
-                                        context.startActivity(Intent.createChooser(intent, "Share Reel"))
-                                    },
-                                    onImageClicked = { onImageClicked(reel.userId) },
-                                    onFollow = { viewModel.onFollowClick(it) },
-                                    currentUserId = viewModel.currentUserId
-                                )
                             }
                         }
                     }
@@ -293,7 +308,7 @@ fun ReelsScreen(
             onDismiss = { showBottomSheet = false },
             postId = selectedReelId,
             comments = commentState.items,
-            currentUserPic = selectedReelImageUri,
+            currentUserPic = uiState.value.profilePic ?: "",
             userComment = uiState.value.commentText,
             userCommentChanged = { viewModel.onCommentChanged(it) },
             onSendClicked = { viewModel.sendComment(selectedReelId)},
@@ -684,7 +699,6 @@ private fun ReelOverlay(
     currentUserId: String
 ) {
     val isLiked = reel.likedBy.contains(currentUserId)
-    val following = reel.followBy.contains(currentUserId)
     Box(modifier = Modifier
         .fillMaxSize()
         .padding(16.dp)) {
@@ -698,8 +712,6 @@ private fun ReelOverlay(
         ) {
             ReelProfileAvatar(
                 profilePic = reel.userProfilePic ?: "",
-                isFollowing = following,
-                onFollowClick = { onFollow(reel.userId) },
                 onProfileClick = onImageClicked
             )
             AnimatedContent(
@@ -735,11 +747,6 @@ private fun ReelOverlay(
                 style = MaterialTheme.typography.bodyMedium,
                 overflow = TextOverflow.Ellipsis
             )
-            // Row(verticalAlignment = Alignment.CenterVertically) {
-            //                Icon(painterResource(R.drawable.music), null, tint = Color.White, modifier = Modifier.size(14.dp))
-            //                Spacer(Modifier.width(8.dp))
-            //                Text("Original Audio • ${reel.userName}", color = Color.White, style = MaterialTheme.typography.labelSmall)
-            //            }
         }
     }
 }
@@ -747,13 +754,8 @@ private fun ReelOverlay(
 @Composable
 private fun ReelProfileAvatar(
     profilePic: String,
-    isFollowing: Boolean,
-    onFollowClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
-    val followGradient = Brush.verticalGradient(
-        colors = listOf(Color(0xFF4A5DFF), Color(0xFF8A3FFC), Color(0xFFFF0066))
-    )
     Box(
         modifier = Modifier.padding(bottom = 12.dp),
         contentAlignment = Alignment.BottomCenter
@@ -775,30 +777,6 @@ private fun ReelProfileAvatar(
                 .clickable { onProfileClick() }
 
         )
-
-        AnimatedVisibility(
-            visible = !isFollowing,
-            enter = scaleIn(animationSpec = spring(Spring.DampingRatioMediumBouncy)) + fadeIn(),
-            exit = scaleOut() + fadeOut()
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .offset(y = 10.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(followGradient)
-                    .border(2.dp, Color.Black, CircleShape)
-                    .clickable { onFollowClick() }
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.plus),
-                    contentDescription = "Follow",
-                    tint = Color.White,
-                    modifier = Modifier.size(12.dp)
-                )
-            }
-        }
 
     }
 }

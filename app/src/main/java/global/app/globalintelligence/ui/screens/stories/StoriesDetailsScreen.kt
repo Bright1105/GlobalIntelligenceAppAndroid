@@ -23,6 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,11 +37,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.R
 import global.app.globalintelligence.model.NewsArticle
+import global.app.globalintelligence.ui.screens.common.GlobalTranslate
 import global.app.globalintelligence.ui.theme.AppDimens
 
 
@@ -50,7 +53,8 @@ fun StoriesDetailsScreen(
     onBackClicked: () -> Unit,
     viewModel: StoriesViewModel
 ) {
-    val article = viewModel.uiState.selectedArticle
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val article = uiState.selectedArticle
     if (article != null) {
         Column(
             modifier = Modifier.fillMaxSize()
@@ -124,6 +128,40 @@ fun StoriesDetailsScreen(
                     fontWeight = FontWeight.ExtraBold,
                     lineHeight = 32.sp
                 )
+                Spacer(Modifier.height(AppDimens.paddingMedium))
+
+                GlobalTranslate(
+                    languages = uiState.availableLanguages,
+                    isOpen = {
+                        viewModel.loadLanguages()
+                        viewModel.clearOnlyCurrentTranslation()
+                    },
+                    onTranslate = { source, target ->
+
+
+                        viewModel.translateText(
+                            title = article.title,
+                            text = article.content,
+                            targetName = target.name,
+                            targetCode = target.code,
+                            sourceName = source?.name,
+                        )
+                    },
+                    loadLanguage = uiState.loadLanguages,
+                    translating = uiState.translationLoading,
+                    isPreviousTranslationAllowed = uiState.previousTranslations.isNotEmpty(),
+                    history = uiState.previousTranslations,
+                    currentTranslation = uiState.currentTranslation,
+                    onClearAll = {
+                        viewModel.clearAllMyTranslations(article.id)
+                    },
+                    onChipClick = {
+                        viewModel.updateCurrentTranslation(it)
+                    },
+                    onTranslateAnother = { viewModel.clearCurrentTranslation() },
+                    clearing = uiState.clearingTranslations
+                )
+
                 Spacer(Modifier.height(AppDimens.paddingMedium))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

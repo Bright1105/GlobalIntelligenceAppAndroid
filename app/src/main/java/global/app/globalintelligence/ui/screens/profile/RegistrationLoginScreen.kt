@@ -123,6 +123,49 @@ fun RegistrationLoginScreen(
     }
 }
 
+@Composable
+private fun PasswordRequirementsList(requirements: PasswordRequirements) {
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .padding(vertical = 8.dp)
+            .background(Color.Gray.copy(0.05f), MaterialTheme.shapes.small)
+            .padding(12.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.PasswordMust),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.Black,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(4.dp))
+        RequirementItem(R.string.passwordC, requirements.hasMinLength)
+        RequirementItem(R.string.passwordUL, requirements.hasUppercase)
+        RequirementItem(R.string.passwordN, requirements.hasDigit)
+        RequirementItem(R.string.passwordS, requirements.hasSpecialChar)
+    }
+}
+
+@Composable
+private fun RequirementItem(text: Int, isMet: Boolean) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = 2.dp)
+    ) {
+        Icon(
+            painter = painterResource(if (isMet) R.drawable.check else R.drawable.cancelr),
+            contentDescription = stringResource(if (isMet) R.string.passwordR else R.string.passwordRN),
+            tint = if (isMet) Color(0xFF4CAF50) else Color.Gray,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = stringResource(text),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isMet) Color.Black else Color.Gray
+        )
+    }
+}
+
 val WEB_CLIENT_ID = "929089334231-3m0d9s99c9h4t31vebhph6oqe5r1ohhu.apps.googleusercontent.com"
 
 @Composable
@@ -224,6 +267,9 @@ private fun GlobalCardTextField(
                 modifier = Modifier.align(Alignment.Start).fillMaxWidth(),
                 isError = uiState.passwordError != null
             )
+            if (!signIn && uiState.password.isNotEmpty()) {
+                PasswordRequirementsList(uiState.passwordRequirements)
+            }
             if (!signIn) {
                 Spacer(Modifier.height(AppDimens.paddingMedium))
                 if (uiState.confirmPasswordError != null) {

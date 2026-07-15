@@ -24,9 +24,12 @@ kotlinx-coroutines = "1.10.2"
 
 credentials = "1.6.0"
 google_indentity = "1.2.0"
+playAds = "25.4.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+
+firebase-appcheck-playintegrity = { module = "com.google.firebase:firebase-appcheck-playintegrity" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espressoCore" }
@@ -60,15 +63,20 @@ navigation = { group = "androidx.navigation", name = "navigation-compose", versi
 io-coil = { group = "io.coil-kt", name = "coil-compose", version.ref = "io"}
 datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore"}
 
+firebase-appcheck-debug = { group = "com.google.firebase", name = "firebase-appcheck-debug" }
+firebase-ai = { group = "com.google.firebase", name = "firebase-ai" }
 firebase-firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom"}
 firebase-storage = { group = "com.google.firebase", name = "firebase-storage" }
+firebase-function = { group = "com.google.firebase", name = "firebase-functions"}
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
-
+firebase-messaging-ktx = { group = "com.google.firebase", name = "firebase-messaging"}
 ## google sign in
 google-android-identity = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "google_indentity"}
 credentials-auth = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials"}
 credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials"}
+
+play-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playAds"}
 
 androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3Ui" }
 androidx-media3-exoplayer-dash = { module = "androidx.media3:media3-exoplayer-dash", version.ref = "media3Ui" }

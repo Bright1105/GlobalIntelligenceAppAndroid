@@ -7,8 +7,8 @@ import kotlinx.serialization.Serializable
 @Serializable object StoriesDetails
 @Serializable object Posts
 @Serializable object CreatePost
-@Serializable object PostProfile
-@Serializable object PostDetails
+@Serializable data class PostProfile(val userId: String? = null)
+@Serializable data class PostDetails(val postId: String? = null)
 @Serializable object Profile
 @Serializable object ProfileSettings
 @Serializable data class Reels(val reelId: String? = null)
@@ -18,7 +18,7 @@ import kotlinx.serialization.Serializable
 @Serializable object RegistrationLogin
 
 @Serializable data class Follow(val isFollower: Boolean)
-
+@Serializable object Reward
 sealed class BottomBarDestination<T : Any>(
     val route: T,
     @param:DrawableRes val icon: Int,

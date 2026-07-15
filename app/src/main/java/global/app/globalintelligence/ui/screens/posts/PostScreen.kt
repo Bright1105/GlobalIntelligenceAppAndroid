@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,12 +25,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -71,6 +75,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
@@ -110,8 +116,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.R
+import global.app.globalintelligence.model.AiSuggestState
 import global.app.globalintelligence.model.Comment
 import global.app.globalintelligence.model.Post
+import global.app.globalintelligence.ui.screens.common.GlobalAnimate
 import global.app.globalintelligence.ui.screens.profile.GlobalTextField
 import global.app.globalintelligence.ui.screens.stories.StoriesIcon
 import global.app.globalintelligence.ui.screens.stories.StoriesTab
@@ -528,6 +536,7 @@ fun PostCommentSheet(
                     }
                 }
             }
+
             PostComment(
                 image = currentUserPic,
                 value = userComment,
@@ -535,8 +544,11 @@ fun PostCommentSheet(
                 onSendClicked = { onSendClicked(postId) },
                 isLoading = isLoading
             )
+            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+
         }
     }
+
 }
 
 @Composable
@@ -1245,6 +1257,7 @@ private fun CreatePostCard(
                 }
             }
             Spacer(Modifier.height(AppDimens.paddingLarge))
+            AiSuggestion(viewModel = viewModel)
             CreateField(
                 postText = uiState.post.content,
                 onPostTextChanged = { viewModel.onContentChanged(it) },
@@ -1254,6 +1267,188 @@ private fun CreatePostCard(
                 onRemoveImage = { viewModel.onImageSelected(null) },
                 selectedImageUri = selectedImageUri
             )
+        }
+    }
+}
+
+
+@Composable
+private fun AiSuggestion(
+    viewModel: PostViewModel,
+) {
+    val aiSuggestions by viewModel.aiState.collectAsStateWithLifecycle()
+
+    val purpleTheme = Color(0xFF8E24AA)
+    val lightPurple = Color(0xFFF3E5F5)
+
+    val lengths = listOf(50, 100, 150, 200, 250, 300, 400, 500)
+
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .padding(vertical = AppDimens.paddingMedium, horizontal = AppDimens.paddingMedium)
+            .clip(RoundedCornerShape(16.dp))
+            .background(lightPurple)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .clickable { viewModel.onIsOpen(
+                    !aiSuggestions.isOpen
+                )}
+                .padding(AppDimens.paddingMedium),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    painter = painterResource(R.drawable.idea),
+                    contentDescription = null,
+                    tint = purpleTheme,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.aiSu),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = purpleTheme,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Icon(
+                painter = painterResource(if (aiSuggestions.isOpen) R.drawable.back else R.drawable.downarrow),
+                contentDescription = null,
+                tint = purpleTheme,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        GlobalAnimate(visible = aiSuggestions.isOpen) {
+            Column(
+                modifier = Modifier.padding(AppDimens.paddingMedium )
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.aiSus),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Button(
+                        onClick = { viewModel.generateSuggestions(aiSuggestions.query)},
+                        enabled = !aiSuggestions.isLoading,
+                        colors = ButtonDefaults.buttonColors(containerColor = purpleTheme),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(painterResource(R.drawable.arrows), null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.generate),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                Text(
+                    text = stringResource(R.string.targetL),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = purpleTheme
+                )
+                LazyRow (
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(lengths) { length ->
+                        val isSelected = aiSuggestions.targetLength == length
+                        Surface(
+                            onClick =  { viewModel.onLengthChanged(length)},
+                            shape = CircleShape,
+                            color = if (isSelected) purpleTheme else Color.White,
+                            border = BorderStroke(1.dp, if (isSelected) purpleTheme else Color.LightGray),
+                            modifier = Modifier.size(width = 50.dp, height = 30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = length.toString(),
+                                    color = if (isSelected) Color.White else Color.Black,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                TextField(
+                    value = aiSuggestions.query,
+                    onValueChange = { viewModel.onQueryChanged(it) },
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        cursorColor = purpleTheme
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(10.dp)
+                )
+
+                if (aiSuggestions.isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        color = purpleTheme
+                    )
+                } else {
+                    aiSuggestions.suggestions.forEach { suggestion ->
+                        SuggestionItem(
+                            text = suggestion,
+                            onUse = { viewModel.onContentChanged(it) },
+                            purpleTheme = purpleTheme
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionItem(
+    text: String,
+    onUse: (String) -> Unit,
+    purpleTheme: Color
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+        Column(Modifier.padding(AppDimens.paddingMedium)) {
+            Text(text, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "${text.length} chars ~approx",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.Gray
+                )
+                Button(
+                    onClick = { onUse(text) },
+                    colors = ButtonDefaults.buttonColors(containerColor = purpleTheme),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.height(30.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.useThis),
+                        fontSize = 12.sp
+                    )
+                }
+            }
         }
     }
 }

@@ -38,37 +38,8 @@ class FollowViewModel(
 
     val currentUserId: String? = accountService.currentUser?.uid
 
-    var friendState = mutableStateOf(PaginationState<FollowerItem>())
-        private set
-
-    private val friendPaginator = DefaultPaginator(
-        initialKey = null as DocumentSnapshot?,
-        onLoadUpdated = { loading, initial ->
-            friendState.value = friendState.value.copy(isLoading = loading, isInitialLoading = initial)
-        },
-        onRequest = { lastDoc ->
-            accountService.getFriends(pageSize = 20, lastDocument = lastDoc)
-        },
-        getNextKey = { it.lastOrNull()?.second },
-        onError = { friendState.value = friendState.value.copy(error = it?.localizedMessage) },
-        onSuccess = { newFriends, _ ->
-            friendState.value = friendState.value.copy(
-                items = friendState.value.items + newFriends.map { it.first },
-                endReached = newFriends.isEmpty()
-            )
-        }
-    )
 
 
-
-    fun loadFriends(isRefresh: Boolean = false) {
-        if (isRefresh) {
-            friendPaginator.reset()
-
-            friendState.value = PaginationState()
-        }
-        viewModelScope.launch { friendPaginator.loadNextItems() }
-    }
 
 
     init {
@@ -113,21 +84,6 @@ class FollowViewModel(
         }
     )
 
-    val filterFriends = derivedStateOf {
-        val query = _uiState.value.search.trim().lowercase()
-        val items = friendState.value.items
-
-        if (query.isEmpty()) {
-            items
-        } else {
-            items.filter { user ->
-                user.username.lowercase().contains(query) ||
-                        user.fullName.lowercase().contains(query)
-            }.sortedWith(compareByDescending<FollowerItem> {
-                it.username.lowercase().startsWith(query) || it.fullName.lowercase().startsWith(query)
-            })
-        }
-    }
 
     val filteredItems = derivedStateOf {
         val query = _uiState.value.search.trim().lowercase()
@@ -194,8 +150,5 @@ class FollowViewModel(
     }
 
 
-    fun loadNextFriend() {
-        viewModelScope.launch { friendPaginator.loadNextItems() }
-    }
 
 }

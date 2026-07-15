@@ -29,7 +29,7 @@ data class UserBasicInfo(
 data class UserContactInfo(
     val email: String = "",
     val location: String = "",
-    val website: String = "",
+    val website: String = "www.https://",
 )
 
 @Serializable

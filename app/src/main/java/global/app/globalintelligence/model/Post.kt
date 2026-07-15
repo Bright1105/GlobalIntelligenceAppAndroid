@@ -1,6 +1,9 @@
 package global.app.globalintelligence.model
 
 import kotlinx.serialization.Serializable
+import okhttp3.internal.http2.ErrorCode
+import okio.Source
+import java.util.UUID
 
 @Serializable
 data class Post(
@@ -19,7 +22,20 @@ data class Post(
 
     val likedBy: List<String> = emptyList(),
     val resharedBy: List<String> = emptyList(),
-    val isReshared: Boolean = false
+    val isReshared: Boolean = false,
+    val userTranslations: Map<String, Map<String, Map<String, String>>> = emptyMap()
+)
+
+@Serializable
+data class PreviousTranslation(
+    val id: String = UUID.randomUUID().toString(),
+    val sourceLangCode: String = "",
+    val targetLangCode: String = "",
+    val sourceLangName: String = "",
+    val targetLangName: String = "",
+    val translatedTitle: String = "",
+    val translatedText: String = "",
+    val timestamp: Long = System.currentTimeMillis()
 )
 
 @Serializable

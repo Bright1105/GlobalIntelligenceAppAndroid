@@ -1,5 +1,6 @@
 package global.app.globalintelligence.ui
 
+import android.net.http.SslCertificate.saveState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,8 +26,11 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -49,6 +53,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -64,6 +70,7 @@ import androidx.navigation.toRoute
 import coil.compose.AsyncImage
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.messaging.FirebaseMessaging
 import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.BottomBarDestination
 import global.app.globalintelligence.CreatePost
@@ -78,14 +85,18 @@ import global.app.globalintelligence.ProfileSettings
 import global.app.globalintelligence.R
 import global.app.globalintelligence.Reels
 import global.app.globalintelligence.RegistrationLogin
+import global.app.globalintelligence.Reward
 import global.app.globalintelligence.Stories
 import global.app.globalintelligence.StoriesDetails
 import global.app.globalintelligence.bottomNavigationItems
+import global.app.globalintelligence.model.Reel
 import global.app.globalintelligence.rememberAppState
+import global.app.globalintelligence.ui.screens.ads.RewardScreen
 import global.app.globalintelligence.ui.screens.reels.ReelsScreen
 import global.app.globalintelligence.ui.screens.followerAndFollowing.FollowItemScreen
 import global.app.globalintelligence.ui.screens.followerAndFollowing.FollowViewModel
 import global.app.globalintelligence.ui.screens.notification.NotificationScreen
+import global.app.globalintelligence.ui.screens.notification.NotificationViewModel
 import global.app.globalintelligence.ui.screens.posts.PostDetails
 import global.app.globalintelligence.ui.screens.posts.PostProfile
 import global.app.globalintelligence.ui.screens.posts.PostScreen
@@ -102,7 +113,15 @@ import global.app.globalintelligence.ui.theme.gradient
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GlobalApp() {
+fun GlobalApp(
+    contentId: String?,
+    type: String?,
+    userId: String?
+) {
+
+    val currentUser = remember { mutableStateOf(Firebase.auth.currentUser) }
+
+
 
     //var isSettings by rememberSaveable { mutableStateOf(false) }
    // var createNewPost by rememberSaveable { mutableStateOf(false) }
@@ -110,9 +129,13 @@ fun GlobalApp() {
     val navBackStackEntry by appState.navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
 
+
+
+
     val isReels = currentDestination?.hasRoute(Reels::class) == true
+   // val isPostProfile = currentDestination?.hasRoute(PostProfile::class) == true
     val showTopBar = appState.showTopBar(currentDestination) && !isReels
-    val showBottomBar = appState.showBottomBar(currentDestination)
+
 
     var isBarsVisible by rememberSaveable { mutableStateOf(true) }
 
@@ -133,13 +156,7 @@ fun GlobalApp() {
 
     var isFriends by rememberSaveable { mutableStateOf(false) }
 
-    val currentUser = remember { mutableStateOf(Firebase.auth.currentUser) }
 
-    val startDestination by remember(currentUser.value) {
-        derivedStateOf {
-            if (currentUser.value?.isEmailVerified == true) Stories else RegistrationLogin
-        }
-    }
 
     val title = remember(currentDestination) {
         bottomNavigationItems.find { item ->
@@ -152,7 +169,66 @@ fun GlobalApp() {
     val reelViewModel: ReelsViewModel = viewModel(factory = AppViewModelProvider.Factory)
 
     val profileViewModel: ProfileLoginRegistrationViewModel  = viewModel(factory = AppViewModelProvider.Factory)
+    val notificationViewModel: NotificationViewModel  = viewModel(factory = AppViewModelProvider.Factory)
     val userState by profileViewModel.userUiState.collectAsStateWithLifecycle()
+
+    val unreadCount by notificationViewModel.unreadCount.collectAsStateWithLifecycle(initialValue = 0)
+
+    val userUiState by profileViewModel.userUiState.collectAsStateWithLifecycle()
+
+    val startDestination by remember(userUiState.info, userUiState.isLoading) {
+        derivedStateOf {
+            when {
+                userUiState.isLoading -> RegistrationLogin
+
+                currentUser.value == null -> RegistrationLogin
+
+                userUiState.info.username.isBlank() || userUiState.info.fullName.isBlank() || userUiState.info.profileImageUri == null -> ProfileSettings
+
+                else -> Stories
+            }
+        }
+    }
+
+    val isProfileIncomplete = userUiState.info.username.isBlank() || userUiState.info.fullName.isBlank() || userUiState.info.profileImageUri == null
+    val showBottomBar = appState.showBottomBar(currentDestination) && !isProfileIncomplete
+
+
+    LaunchedEffect(contentId, type) {
+        if (contentId == null && type == null) return@LaunchedEffect
+
+        if (isProfileIncomplete) {
+            appState.navigate(ProfileSettings)
+            return@LaunchedEffect
+        }
+            when (type) {
+                "FOLLOW" -> {
+                    userId?.let { appState.navigate(PostProfile(userId = it)) }
+                }
+
+                "LIKE_REEL", "COMMENT_REEL" -> appState.navigate(Reels(contentId))
+
+                "LIKE_POST", "COMMENT_POST", "NEW_POST" -> appState.navigate(PostDetails(contentId))
+
+                else -> {
+                    appState.navigate(Notification)
+                }
+            }
+    }
+
+    LaunchedEffect(currentUser.value?.uid, userUiState.isLoading) {
+        val user = currentUser.value
+        if (user != null && !userUiState.isLoading) {
+
+            kotlinx.coroutines.delay(1000)
+            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    val token = task.result
+                    profileViewModel.updateFcmToken(token)
+                }
+            }
+        }
+    }
 
     Scaffold(
         containerColor = Color.White,
@@ -164,7 +240,8 @@ fun GlobalApp() {
                 exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut()
             ) {
                 MyTopAppBar(
-                    title = title
+                    title = title,
+                    onAdsClicked = { appState.navigate(Reward) }
                 )
             }
         },
@@ -179,7 +256,8 @@ fun GlobalApp() {
                         currentDestination =  currentDestination,
                         onTabSelected = { appState.navigateToTab(it) },
                         profileImage = userState.info.profileImageUri,
-                        bottomNavigationItems
+                        bottomNavigationItems,
+                        unreadCount
                     )
                 }
             }
@@ -224,11 +302,11 @@ fun GlobalApp() {
                     },
                     onProfileClicked = {
                         postViewModel.fetchUserProfile(it)
-                        appState.navigate(PostProfile)
+                        appState.navigate(PostProfile())
                     },
                     onPostClicked = { post, user ->
                         postViewModel.fetchUserPost(postId = post, userId = user)
-                        appState.navigate(PostDetails)
+                        appState.navigate(PostDetails())
                     },
                     viewModel = postViewModel
                 )
@@ -241,47 +319,70 @@ fun GlobalApp() {
                     },
                     onProfileClicked = {
                         postViewModel.fetchUserProfile(it)
-                        appState.navigate(PostProfile)
+                        appState.navigate(PostProfile())
                     },
                     onPostClicked = { post, user ->
                         postViewModel.fetchUserPost(postId = post, userId = user)
-                        appState.navigate(PostDetails)
+                        appState.navigate(PostDetails())
                     },
                     viewModel = postViewModel
                 )
             }
-            composable<PostProfile> {
+            composable<PostProfile>(
+                deepLinks = listOf(navDeepLink<PostProfile>(basePath = "https://globalintelligence.app/profile"))
+            ) { backstackEntry ->
+
+                val profileRoute: PostProfile = backstackEntry.toRoute()
+                LaunchedEffect(profileRoute.userId) {
+                    profileRoute.userId?.let {  id ->
+                        postViewModel.fetchUserProfile(id)
+                    }
+                }
                 PostProfile(
                     viewModel = postViewModel,
                     onProfileClicked = {
                         postViewModel.fetchUserProfile(it)
-                        appState.navigate(PostProfile)
+                        appState.navigate(PostProfile())
                     },
                     onPostClicked = { post, user ->
                         postViewModel.fetchUserPost(postId = post, userId = user)
-                        appState.navigate(PostDetails)
+                        appState.navigate(PostDetails())
                     },
                     onBackClicked = {
                         appState.popUp()
                     },
                     onEditProfileClicked = {
                         appState.navigate(ProfileSettings)
+                    },
+                    navigateToReel = {
+                        appState.navigate(Reels(it))
                     }
                 )
             }
-            composable<PostDetails> {
+            composable<PostDetails>(
+                deepLinks = listOf(navDeepLink<PostDetails>(basePath = "https://globalintelligence.app/posts"))
+            ) { backStackEntry ->
+                val detailRoute: PostDetails = backStackEntry.toRoute()
+
+                LaunchedEffect(detailRoute.postId) {
+                    detailRoute.postId?.let {  id ->
+                        postViewModel.setCommentId(id)
+                    }
+                }
                 PostDetails(
                     viewModel = postViewModel,
                     onProfileClicked = {
                         postViewModel.fetchUserProfile(it)
-                        appState.navigate(PostProfile)
+                        appState.navigate(PostProfile())
                     },
                     onBackClicked = {
                         appState.popUp()
                     }
                 )
             }
-            composable<Follow> { backStackEntry ->
+            composable<Follow>(
+               // deepLinks = listOf(navDeepLink<PostDetails>(basePath = "https://globalintelligence.app/follow"))
+            ) { backStackEntry ->
                 val followRoute: Follow = backStackEntry.toRoute()
 
                 val followViewModel: FollowViewModel = viewModel(factory = AppViewModelProvider.Factory)
@@ -292,11 +393,10 @@ fun GlobalApp() {
                 FollowItemScreen(
                     onUserClicked = {
                         postViewModel.fetchUserProfile(it)
-                        appState.navigate(PostProfile)
+                        appState.navigate(PostProfile())
                     },
                     viewModel = followViewModel,
                     onBackClicked = { appState.popUp() },
-                    isFriend = isFriends
 
                 )
             }
@@ -320,8 +420,9 @@ fun GlobalApp() {
                     },
                     onImageClicked = {
                         postViewModel.fetchUserProfile(it)
-                        appState.navigate(PostProfile)
-                    }
+                        appState.navigate(PostProfile())
+                    },
+                    reelId = reelsRoute.reelId
                 )
             }
             composable<CreateReels> {
@@ -343,11 +444,11 @@ fun GlobalApp() {
                     },
                     onPostClicked = { post, user ->
                         postViewModel.fetchUserPost(postId = post, userId = user)
-                        appState.navigate(PostDetails)
+                        appState.navigate(PostDetails())
                     },
                     onProfileClicked = {
                         postViewModel.fetchUserProfile(it)
-                        appState.navigate(PostProfile)
+                        appState.navigate(PostProfile())
                     },
                     navigateToReel = {
                         appState.navigate(Reels(it))
@@ -368,17 +469,31 @@ fun GlobalApp() {
                     },
                     onPostClicked = { post, user ->
                         postViewModel.fetchUserPost(postId = post, userId = user)
-                        appState.navigate(PostDetails)
+                        appState.navigate(PostDetails())
                     },
                     onProfileClicked = {
                         postViewModel.fetchUserProfile(it)
-                        appState.navigate(PostProfile)
+                        appState.navigate(PostProfile())
                     },
                     navigateToFollow = { appState.navigate(Follow(isFollower = it)) }
                 )
             }
             composable<Notification> {
-                NotificationScreen()
+                NotificationScreen(
+                    viewModel = notificationViewModel,
+                    navigateTo = { contentId, userId, type ->
+                        when(type) {
+                            "LIKE_REEL", "COMMENT_REEL" -> appState.navigate(Reels(contentId))
+                            "LIKE_POST", "COMMENT_POST", "NEW_POST" -> appState.navigate(PostDetails(contentId))
+                            "FOLLOW" -> appState.navigate(PostProfile(userId))
+                            else -> appState.navigate(Notification)
+                        }
+                    },
+                )
+            }
+
+            composable<Reward> {
+                RewardScreen(popUp = { appState.popUp() })
             }
 
         }
@@ -389,6 +504,7 @@ fun GlobalApp() {
 @Composable
 fun MyTopAppBar(
     title: String,
+    onAdsClicked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -422,8 +538,19 @@ fun MyTopAppBar(
                 color = Color.Black,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            IconButton(
+                onClick = onAdsClicked
+            ) {
+                Icon(
+                    painterResource(R.drawable.ads),
+                    contentDescription = stringResource(R.string.ads),
+                    tint = Color.Blue,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }
@@ -433,7 +560,8 @@ fun MyBottomNavigation(
     currentDestination: NavDestination?,
     onTabSelected: (Any) -> Unit,
     profileImage: String?,
-    bottomBarItems: List<BottomBarDestination<out Any>>
+    bottomBarItems: List<BottomBarDestination<out Any>>,
+    unreadNotificationCount: Int
 ) {
     Surface(
         color = Color.White,
@@ -455,6 +583,8 @@ fun MyBottomNavigation(
                 val isReels = items.route is Reels
 
                 val isProfile = items.route is Profile
+                val isNotificationTab = items.route is Notification
+
                 if (isReels) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -501,20 +631,28 @@ fun MyBottomNavigation(
                                     )
                             )
                         } else {
-                            Icon(
-                                painter = painterResource(items.icon),
-                                contentDescription = items.label,
-                                tint = if (isSelected) Color.Blue else Color.Black,
-                                modifier = Modifier.size(28.dp)
-                            )
+                            BadgedBox(
+                                badge = {
+                                    if (isNotificationTab && unreadNotificationCount > 0) {
+                                        Badge(
+                                            containerColor = Color.Red,
+                                            contentColor = Color.White
+                                        ) {
+                                            if (unreadNotificationCount < 10) Text(unreadNotificationCount.toString())
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    painter = painterResource(items.icon),
+                                    contentDescription = items.label,
+                                    tint = if (isSelected) Color.Blue else Color.Black,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+
                         }
-//                        Spacer(Modifier.padding(5.dp))
-//                        Text(
-//                            text = items.label,
-//                            style = MaterialTheme.typography.labelSmall,
-//                            color = if (isSelected) Color.Blue else Color.Black,
-//                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-//                        )
+
                     }
                 }
             }

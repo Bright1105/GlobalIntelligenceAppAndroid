@@ -47,7 +47,8 @@ data class ReelState(
     val reelId: String = "",
 
     val userReply: String = "",
-    val replyingToUsername: String? = null
+    val replyingToUsername: String? = null,
+    val profilePic: String? = null
 )
 
 class ReelsViewModel(
@@ -235,6 +236,15 @@ class ReelsViewModel(
 
     fun setCommentId(reelId: String) {
         _uiState.update { it.copy(reelId = reelId) }
+
+
+        viewModelScope.launch {
+            val profile = accountService.getUserProfile()
+
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(profilePic = profile.info.profileImageUri) }
+            }
+        }
 
         commentState.value = PaginationState()
         commentPaginator.reset()
@@ -485,19 +495,22 @@ class ReelsViewModel(
     }
 
     fun loadSpecificReel(reelId: String) {
-       val existingReel = reelState.value.items.find { it.reelId == reelId }
+        val currentItems = reelState.value.items
+        if (currentItems.firstOrNull()?.reelId == reelId) return
+
+       val existingReel = currentItems.find { it.reelId == reelId }
 
         if (existingReel != null) {
-            val otherItems = reelState.value.items.filter { it.reelId != reelId }
+            val otherItems = currentItems.filter { it.reelId != reelId }
             reelState.value = reelState.value.copy(
                 items = listOf(existingReel) + otherItems
             )
         } else {
             viewModelScope.launch {
                 val reel = accountService.getReelById(reelId)
-                reel?.let {
+                reel?.let { reel ->
                     reelState.value = reelState.value.copy(
-                        items = listOf(it) + reelState.value.items
+                        items = listOf(reel) + currentItems
                     )
                 }
             }

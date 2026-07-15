@@ -13,16 +13,23 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.AggregateSource
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import global.app.globalintelligence.model.Comment
 import global.app.globalintelligence.model.FollowerItem
 import global.app.globalintelligence.model.NewCategory
 import global.app.globalintelligence.model.Post
 import global.app.globalintelligence.model.Reel
+import global.app.globalintelligence.notification.AppNotification
+import global.app.globalintelligence.notification.NotificationType
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.UUID
+
 
 
 sealed class AuthResult {
@@ -70,13 +77,11 @@ interface AccountService {
     suspend fun toggleFollow(targetUserId: String): AuthResult
     suspend fun checkMutualFollow(targetUserId: String): Boolean
 
-    suspend fun getFriends(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>>
 
     suspend fun getFollowers(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>>
     suspend fun getFollowing(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>>
 
 
-    suspend fun getFriendsCount(userId: String): Int
 
     suspend fun searchFollowers(userId: String, isFollowerTab: Boolean, query: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot>>>
 
@@ -91,13 +96,22 @@ interface AccountService {
     suspend fun getReelById(reelId: String): Reel?
 
     suspend fun getUserReelsCount(userId: String): Int
+    suspend fun getUserPostsCount(userId: String): Int
+
+    suspend fun updateFromToken(token: String)
+
+    suspend fun sendNotification(notification: AppNotification)
+
+    suspend fun getNotificationsPaginated( pageSize: Long, lastDocument: DocumentSnapshot? ): Result<List<Pair<AppNotification, DocumentSnapshot>>>
+
+    fun getUnreadNotificationCount(): Flow<Int>
 
 }
 
 class AccountServiceImpl(
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
-    private val firebaseStorage: FirebaseStorage
+    private val firebaseStorage: FirebaseStorage,
 ) : AccountService {
 
     override val currentUser: FirebaseUser?
@@ -304,6 +318,32 @@ class AccountServiceImpl(
         }
     }
 
+    private suspend fun triggerNotification(
+        toUserId: String,
+        text: String,
+        type: String,
+        contentId: String = ""
+    ) {
+        val myId = currentUser?.uid ?: return
+        if (myId == toUserId) return
+
+        val myProfile = getUserProfile()
+
+        val ref = firestore.collection(NOTIFICATION).document()
+        val notification = AppNotification(
+            id = ref.id,
+            fromUserId = myId,
+            fromUserName = myProfile.info.username,
+            fromUserProfilePic = myProfile.info.profileImageUri,
+            toUserId = toUserId,
+            contentId = contentId,
+            text = text,
+            type = NotificationType.valueOf(type),
+            timestamp = System.currentTimeMillis()
+        )
+        ref.set(notification)
+    }
+
     override suspend fun toggleFollow(targetUserId: String): AuthResult {
         val myId = currentUser?.uid ?: return AuthResult.Error("Not authenticated")
         if (myId == targetUserId) return AuthResult.Error("Cannot follow yourself")
@@ -314,10 +354,15 @@ class AccountServiceImpl(
 
         val myFollowingRef = myRef.collection(FOLLOWING).document(targetUserId)
         val targetFollowerRef = targetRef.collection(FOLLOWERS).document(myId)
+
+        var shouldNotify = false
+        var myProfileSnapshot: UserProfile? = null
+
         return try {
             firestore.runTransaction { transaction ->
                 val myProfile = transaction.get(myRef).toObject(UserProfile::class.java) ?: UserProfile()
                 val targetProfile = transaction.get(targetRef).toObject(UserProfile::class.java) ?: UserProfile()
+                myProfileSnapshot = myProfile
 
                 val isFollowing = myProfile.followingIds.contains(targetUserId)
 
@@ -331,7 +376,14 @@ class AccountServiceImpl(
 
                     transaction.delete(myFollowingRef)
                     transaction.delete(targetFollowerRef)
+
+                    if (targetProfile.followingIds.contains(myId)) {
+                        val otherUserFollowingRef = targetRef.collection(FOLLOWING).document(myId)
+                        transaction.update(otherUserFollowingRef, "mutual", false)
+                    }
                 } else {
+                    shouldNotify = true
+
                     transaction.update(myRef, "followingIds", myProfile.followingIds + targetUserId)
                     transaction.update(myRef, "stats.followingCount", (myProfile.stats.followingCount + 1))
 
@@ -341,6 +393,7 @@ class AccountServiceImpl(
 
 
                     val theyFollowMe = targetProfile.followingIds.contains(myId)
+
                     val followingData = FollowerItem(
                         userId = targetUserId,
                         username = targetProfile.info.username,
@@ -364,35 +417,34 @@ class AccountServiceImpl(
                     transaction.set(myFollowingRef, followingData)
                     transaction.set(targetFollowerRef, followerData)
 
-                    if (targetProfile.followingIds.contains(myId)) {
+
+                    if (theyFollowMe) {
                         val otherUserFollowingMeRef = targetRef.collection(FOLLOWING).document(myId)
                         transaction.update(otherUserFollowingMeRef, "mutual", true)
                     }
                 }
+
             }.await()
+
+
+            if (shouldNotify && myProfileSnapshot != null) {
+                sendNotification(
+                    AppNotification(
+                        type = NotificationType.FOLLOW,
+                        fromUserId = myId,
+                        fromUserName = myProfileSnapshot.info.username,
+                        fromUserProfilePic = myProfileSnapshot.info.profileImageUri,
+                        toUserId = targetUserId,
+                        text = "started following you"
+                    )
+                )
+            }
             AuthResult.Success
         } catch (e: Exception) {
             AuthResult.Error(e.localizedMessage ?: "Action failed")
         }
     }
 
-
-    override suspend fun getFriendsCount(userId: String): Int {
-        return try {
-            val snapshot = firestore.collection(USER_PROFILE)
-                .document(userId)
-                .collection(FOLLOWING)
-                .whereEqualTo("mutual", true)
-                .count()
-                .get(AggregateSource.SERVER)
-                .await()
-
-            snapshot.count.toInt()
-        } catch (e: Exception) {
-            Log.e("AccountService", "Error counting friends", e)
-            0
-        }
-    }
 
     override suspend fun checkMutualFollow(targetUserId: String): Boolean {
         val myId = currentUser?.uid ?: return false
@@ -403,32 +455,6 @@ class AccountServiceImpl(
             myProfile.followingIds.contains(targetUserId) &&
                     targetProfile.followingIds.contains(myId)
         } catch (e: Exception) { false }
-    }
-
-    override suspend fun getFriends(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot?>>> {
-        val myId = currentUser?.uid ?: return Result.failure(Exception("not authenticated"))
-
-        return try {
-            var query = firestore.collection(USER_PROFILE).document(myId)
-                .collection(FOLLOWING)
-                .whereEqualTo("mutual", true)
-                .orderBy("username", Query.Direction.ASCENDING)
-                .limit(pageSize)
-
-            if (lastDocument != null) {
-                query = query.startAfter(lastDocument)
-            }
-
-            val snapshot = query.get().await()
-
-            val results = snapshot.documents.mapNotNull { doc ->
-                doc.toObject(FollowerItem::class.java)?.let { it to doc }
-            }
-
-            Result.success(results)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
     }
 
     override suspend fun searchFollowers(
@@ -694,10 +720,13 @@ class AccountServiceImpl(
     override suspend fun toggleCommentLike(commentId: String): AuthResult {
         val userId = currentUser?.uid ?: return AuthResult.Error("Login required")
         val commentRef = firestore.collection(COMMENTS).document(commentId)
+        var shouldNotify = false
+        var postOwnerId = ""
 
         return try {
             firestore.runTransaction { transaction ->
                 val snapshot = transaction.get(commentRef)
+                postOwnerId = snapshot.getString("userId") ?: ""
                 if (!snapshot.exists()) throw Exception("Comment not found")
 
                 val likedBy = snapshot.get("likedBy") as? List<String> ?: emptyList()
@@ -708,10 +737,24 @@ class AccountServiceImpl(
                     transaction.update(commentRef, "likesCount", (likedBy.size - 1).coerceAtLeast(0))
                 } else {
                     // Like logic
+                    shouldNotify = true
                     transaction.update(commentRef, "likedBy", likedBy + userId)
                     transaction.update(commentRef, "likesCount", likedBy.size + 1)
                 }
             }.await()
+
+            if (shouldNotify) {
+                val myProfile = getUserProfile()
+                sendNotification(AppNotification(
+                    type = NotificationType.LIKE_POST,
+                    fromUserId = userId,
+                    fromUserName = myProfile.info.username,
+                    fromUserProfilePic = myProfile.info.profileImageUri,
+                    toUserId = postOwnerId,
+                    contentId = commentId,
+                    text = "liked your post"
+                ))
+            }
             AuthResult.Success
         } catch (e: Exception) {
             AuthResult.Error(e.localizedMessage ?: "Failed to update comment like")
@@ -723,19 +766,37 @@ class AccountServiceImpl(
         val userId = currentUser?.uid ?: return AuthResult.Error("Login required")
         val postRef = firestore.collection(POSTS).document(postId)
 
+        var shouldNotify = false
+        var postOwnerId = ""
+
         return try {
             firestore.runTransaction { transaction ->
                 val snapshot = transaction.get(postRef)
+                postOwnerId = snapshot.getString("userId") ?: ""
                 val likedBy = snapshot.get("likedBy") as? List<String> ?: emptyList()
 
                 if (likedBy.contains(userId)) {
                     transaction.update(postRef, "likedBy", likedBy - userId)
                     transaction.update(postRef, "likesCount", (likedBy.size - 1).coerceAtLeast(0))
                 } else {
+                    shouldNotify = true
                     transaction.update(postRef, "likedBy", likedBy + userId)
                     transaction.update(postRef, "likesCount", likedBy.size + 1)
                 }
             }.await()
+
+            if (shouldNotify) {
+                val myProfile = getUserProfile()
+                sendNotification(AppNotification(
+                    type = NotificationType.LIKE_POST,
+                    fromUserId = userId,
+                    fromUserName = myProfile.info.username,
+                    fromUserProfilePic = myProfile.info.profileImageUri,
+                    toUserId = postOwnerId,
+                    contentId = postId,
+                    text = "liked your post"
+                ))
+            }
             AuthResult.Success
         } catch (e: Exception) {
             AuthResult.Error(e.localizedMessage ?: "Failed to update like")
@@ -745,6 +806,7 @@ class AccountServiceImpl(
     override suspend fun addComment(postId: String, text: String, parentCommentId: String): AuthResult {
         val user = currentUser ?: return AuthResult.Error("Not authenticated")
         val userProfile = getUserProfile()
+        var postOwnerId = ""
         return try {
             val postRef = firestore.collection(POSTS).document(postId)
             val commentRef = firestore.collection(COMMENTS).document()
@@ -763,6 +825,7 @@ class AccountServiceImpl(
             firestore.runTransaction { transaction ->
 
                 val postSnapshot = transaction.get(postRef)
+                postOwnerId = postSnapshot.getString("userId") ?: ""
                 if (!postSnapshot.exists()) {
                     throw Exception("Post no longer exists")
                 }
@@ -775,6 +838,16 @@ class AccountServiceImpl(
 
                 null
             }.await()
+            val myProfile = getUserProfile()
+            sendNotification(AppNotification(
+                type = NotificationType.COMMENT_POST,
+                fromUserId = user.uid,
+                fromUserName = myProfile.info.username,
+                fromUserProfilePic = myProfile.info.profileImageUri,
+                toUserId = postOwnerId,
+                contentId = postId,
+                text = "commented: $text"
+            ))
             AuthResult.Success
         } catch (e: Exception) {
             AuthResult.Error(e.localizedMessage ?: "Failed to add comment")
@@ -851,20 +924,36 @@ class AccountServiceImpl(
     override suspend fun toggleReelLike(reelId: String): AuthResult {
         val userId = currentUser?.uid ?: return AuthResult.Error("Login required")
         val reelRef = firestore.collection(REELS).document(reelId)
+        var shouldNotify = false
+        var reelOwnerId = ""
 
         return try {
             firestore.runTransaction { transaction ->
                 val snapshot = transaction.get(reelRef)
+                reelOwnerId = snapshot.getString("userId") ?: ""
                 val likedBy = snapshot.get("likedBy") as? List<String> ?: emptyList()
 
                 if (likedBy.contains(userId)) {
                     transaction.update(reelRef, "likedBy", likedBy - userId)
                     transaction.update(reelRef, "likesCount", (likedBy.size - 1).coerceAtLeast(0))
                 } else {
+                    shouldNotify = true
                     transaction.update(reelRef, "likedBy", likedBy + userId)
                     transaction.update(reelRef, "likesCount", likedBy.size + 1)
                 }
             }.await()
+            if (shouldNotify) {
+                val myProfile = getUserProfile()
+                sendNotification(AppNotification(
+                    type = NotificationType.LIKE_REEL,
+                    fromUserId = userId,
+                    fromUserName = myProfile.info.username,
+                    fromUserProfilePic = myProfile.info.profileImageUri,
+                    toUserId = reelOwnerId,
+                    contentId = reelId,
+                    text = "liked your reel"
+                ))
+            }
             AuthResult.Success
         } catch (e: Exception) {
             AuthResult.Error(e.localizedMessage ?: "Failed to update like")
@@ -878,6 +967,7 @@ class AccountServiceImpl(
     ): AuthResult {
         val user = currentUser ?: return AuthResult.Error("Not authenticated")
         val userProfile = getUserProfile()
+        var reelOwnerId = ""
         return try {
             val reelRef = firestore.collection(REELS).document(reelId)
             val commentRef = firestore.collection(COMMENTS).document()
@@ -895,12 +985,13 @@ class AccountServiceImpl(
 
             firestore.runTransaction { transaction ->
 
-                val postSnapshot = transaction.get(reelRef)
-                if (!postSnapshot.exists()) {
+                val reelSnapshot = transaction.get(reelRef)
+                reelOwnerId = reelSnapshot.getString("userId") ?: ""
+                if (!reelSnapshot.exists()) {
                     throw Exception("Reel no longer exists")
                 }
 
-                val currentCount = postSnapshot.getLong("commentCount") ?: 0L
+                val currentCount = reelSnapshot.getLong("commentCount") ?: 0L
 
                 transaction.set(commentRef, comment)
 
@@ -908,6 +999,17 @@ class AccountServiceImpl(
 
                 null
             }.await()
+
+            val myProfile = getUserProfile()
+            sendNotification(AppNotification(
+                type = NotificationType.COMMENT_REEL,
+                fromUserId = user.uid,
+                fromUserName = myProfile.info.username,
+                fromUserProfilePic = myProfile.info.profileImageUri,
+                toUserId = reelOwnerId,
+                contentId = reelId,
+                text = "commented on your reel: $text"
+            ))
             AuthResult.Success
         } catch (e: Exception) {
             AuthResult.Error(e.localizedMessage ?: "Failed to add comment")
@@ -956,6 +1058,69 @@ class AccountServiceImpl(
         } catch (e: Exception) { 0 }
     }
 
+    override suspend fun getUserPostsCount(userId: String): Int {
+        return try {
+            val snapshot = firestore.collection(POSTS)
+                .whereEqualTo("userId", userId)
+                .count()
+                .get(AggregateSource.SERVER)
+                .await()
+            snapshot.count.toInt()
+        } catch (e: Exception) { 0 }
+    }
+
+    override suspend fun updateFromToken(token: String) {
+        val userId = currentUser?.uid ?: return
+        firestore.collection(USER_PROFILE).document(userId)
+            .set(
+                mapOf(FCM_TOKEN to token),
+                SetOptions.merge()
+            ).await()
+    }
+
+    override suspend fun sendNotification(notification: AppNotification) {
+        if (notification.fromUserId == notification.toUserId) return
+
+        val ref = firestore.collection(NOTIFICATION).document()
+        firestore.collection(NOTIFICATION)
+            .document(ref.id)
+            .set(notification.copy(id = ref.id))
+    }
+
+    override suspend fun getNotificationsPaginated( pageSize: Long, lastDocument: DocumentSnapshot? ): Result<List<Pair<AppNotification, DocumentSnapshot>>> {
+        val userId = auth.currentUser?.uid ?: return Result.failure(Exception("Not logged in"))
+
+        return try {
+            var query = firestore.collection(NOTIFICATION)
+                .whereEqualTo("toUserId", userId)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(pageSize)
+
+            if (lastDocument != null) query = query.startAfter(lastDocument)
+
+            val snapshot = query.get().await()
+            val results = snapshot.documents.mapNotNull { it.toObject(AppNotification::class.java)?.let { n -> n to it } }
+            Result.success(results)
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+
+    override fun getUnreadNotificationCount(): Flow<Int> {
+        val userId = currentUser?.uid ?: return flowOf(0)
+        return callbackFlow {
+            val listener = firestore.collection(NOTIFICATION).whereEqualTo("toUserId", userId)
+                .whereEqualTo("isRead", false)
+                .addSnapshotListener { snapshots, exception ->
+                    if (exception != null) return@addSnapshotListener
+                    trySend(snapshots?.size() ?: 0)
+                }
+
+            awaitClose { listener.remove() }
+        }
+
+    }
+
+
     companion object {
         const val USER_PROFILE = "userProfile"
         const val USER_IMAGE = "user_image"
@@ -966,6 +1131,8 @@ class AccountServiceImpl(
         const val FOLLOWING = "following"
         const val FOLLOWERS = "followers"
         const val REELS = "reels"
+        const val NOTIFICATION = "notifications"
+        const val FCM_TOKEN = "fcmToken"
     }
 
 }

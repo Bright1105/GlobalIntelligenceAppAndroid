@@ -8,11 +8,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import global.app.globalintelligence.data.repository.Repository
 import global.app.globalintelligence.model.NewsArticle
+import global.app.globalintelligence.model.PreviousTranslation
 import global.app.globalintelligence.pagination.DefaultPaginator
 import global.app.globalintelligence.pagination.PaginationState
 import global.app.globalintelligence.service.firebase.AccountService
+import global.app.globalintelligence.service.firebase.AuthResult
 import global.app.globalintelligence.service.ktorClient.ApiResult
+import global.app.globalintelligence.service.translation.AvailableLanguage
+import global.app.globalintelligence.service.translation.TranslationResult
+import global.app.globalintelligence.service.translation.TranslationService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class StoriesUiState(
@@ -20,24 +28,35 @@ data class StoriesUiState(
     val isRefreshing: Boolean = false,
     val articles: List<NewsArticle> = emptyList(),
     val errorMessage: String? = null,
-    val selectedArticle: NewsArticle? = null
+    val selectedArticle: NewsArticle? = null,
+
+
+    val translationLoading: Boolean = false,
+    val translatedResult: TranslationResult = TranslationResult(),
+    val availableLanguages: List<AvailableLanguage> = emptyList(),
+    val loadLanguages: Boolean = false,
+
+    val currentTranslation: PreviousTranslation? = null,
+    val previousTranslations: List<PreviousTranslation> = emptyList(),
+    val clearingTranslations: Boolean = false
 )
 
 
 class StoriesViewModel(
     private val repository: Repository,
+    private val translationService: TranslationService
 ) : ViewModel() {
 
-    var uiState by mutableStateOf(StoriesUiState())
-        private set
+    private val _uiState = MutableStateFlow(StoriesUiState())
+    val uiState = _uiState.asStateFlow()
 
 
     fun selectArticle(article: NewsArticle) {
-        uiState = uiState.copy(selectedArticle = article)
+        _uiState.value = _uiState.value.copy(selectedArticle = article)
     }
 
     fun clearSelection() {
-        uiState = uiState.copy(selectedArticle = null)
+        _uiState.value = _uiState.value.copy(selectedArticle = null)
     }
 
     var paginationState = mutableStateOf(PaginationState<NewsArticle>())
@@ -78,57 +97,86 @@ class StoriesViewModel(
         viewModelScope.launch {
             newsPaginator.loadNextItems()
 
-//            uiState = uiState.copy(isLoading = true, articles = emptyList())
-//            uiState = if (isRefresh) {
-//                uiState.copy(isRefreshing = true, errorMessage = null)
-//            } else {
-//                uiState.copy(isLoading = true, errorMessage = null)
-//            }
 
-//            var retryCount = 0
-//            val maxRetries = 3
-//            var success = false
-//
-//            while (retryCount < maxRetries && !success) {
-//                when (val result = repository.getNews(index)) {
-//                    is ApiResult.Success -> {
-//                        if (result.data.isNotEmpty()) {
-//                            uiState = uiState.copy(
-//                                articles = result.data,
-//                                isLoading = false,
-//                                isRefreshing = false,
-//                            )
-//                            success = true
-//                        } else {
-//                            retryCount++
-//                            if (retryCount < maxRetries) {
-//                                delay(2000)
-//                            } else {
-//                                uiState = uiState.copy(
-//                                    errorMessage = "No articles found after several attempts, try refreshing.",
-//                                    isLoading = false,
-//                                    isRefreshing = false
-//                                )
-//                            }
-//                        }
-//
-//                    }
-//
-//                    is ApiResult.Error -> {
-//                        retryCount++
-//                        if (retryCount >= maxRetries) {
-//                            uiState = uiState.copy(
-//                                errorMessage = "Failed to load news. check internet connection",
-//                                isLoading = false,
-//                                isRefreshing = false
-//                            )
-//                        } else {
-//                            delay(3000)
-//                        }
-//                    }
-//                }
-//            }
         }
     }
+
+    fun loadLanguages() {
+        if (_uiState.value.availableLanguages.isNotEmpty()) return
+        _uiState.update { it.copy(loadLanguages = true) }
+        viewModelScope.launch {
+            translationService.getSupportedLanguages()
+                .onSuccess { list ->
+                    _uiState.update {
+                        it.copy(availableLanguages = list, loadLanguages = false)
+                    } }
+
+                .onFailure { e -> _uiState.update { it.copy(loadLanguages = false, errorMessage = e.localizedMessage) } }
+        }
+    }
+
+    private val SEPARATOR = "[SEP]"
+
+    fun translateText(
+        title: String,
+        text: String,
+        targetName: String,
+        targetCode: String,
+        sourceName: String?
+    ) {
+        _uiState.update { it.copy(translationLoading = true) }
+        viewModelScope.launch {
+            val combinedInput = "$title$SEPARATOR$text"
+            translationService.translateTextStories(text = combinedInput,
+                targetCode = targetCode,
+                sourceName = sourceName ?: "Detect",
+                targetName = targetName,
+            )
+                .onSuccess { translated ->
+                    val parts = translated.split(SEPARATOR)
+                    val finalTitle = parts.getOrNull(0)?.trim() ?: ""
+                    val finalContent = parts.getOrNull(1)?.trim() ?: ""
+                    val result = PreviousTranslation(
+                        targetLangCode = targetCode.uppercase(),
+                        targetLangName = targetName,
+                        translatedTitle = finalTitle,
+                        translatedText = finalContent,
+                        sourceLangName = sourceName ?: "Detect"
+                    )
+                    _uiState.update {
+                        it.copy(currentTranslation = result, translationLoading = false)
+                    } }
+                .onFailure { e -> _uiState.update { it.copy(translationLoading = false, errorMessage = e.localizedMessage) } }
+        }
+    }
+
+
+    fun clearAllMyTranslations(postId: String) {
+        if (postId.isBlank()) return
+        _uiState.update { it.copy(clearingTranslations = true) }
+        viewModelScope.launch {
+            _uiState.update { it.copy(
+                previousTranslations = emptyList(),
+                currentTranslation = null
+            ) }
+
+            when (val result = translationService.clearMyTranslationHistory(postId)) {
+                is AuthResult.Success ->  _uiState.update { it.copy(clearingTranslations = false) }
+                is AuthResult.Error -> _uiState.update { it.copy(errorMessage = "Failed to clear history: ${result.message}", clearingTranslations = false) }
+
+            }
+        }
+    }
+
+    fun updateCurrentTranslation(translation: PreviousTranslation) {
+        _uiState.update { it.copy(currentTranslation = translation) }
+    }
+
+    fun clearOnlyCurrentTranslation() {
+        _uiState.update { it.copy( currentTranslation = null) }
+    }
+    fun clearCurrentTranslation() { _uiState.update { it.copy( currentTranslation = null, previousTranslations = emptyList()) } } // This makes the big blue card disappear ) } }
+
+
 
 }

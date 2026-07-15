@@ -5,18 +5,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.firestore.DocumentSnapshot
+import global.app.globalintelligence.model.AiSuggestState
 import global.app.globalintelligence.model.Comment
-import global.app.globalintelligence.model.FollowerItem
 import global.app.globalintelligence.model.NewCategory
 import global.app.globalintelligence.model.Post
+import global.app.globalintelligence.model.PreviousTranslation
+import global.app.globalintelligence.model.Reel
 import global.app.globalintelligence.model.UserBasicInfo
 import global.app.globalintelligence.model.UserStats
 import global.app.globalintelligence.pagination.DefaultPaginator
 import global.app.globalintelligence.pagination.PaginationState
 import global.app.globalintelligence.service.firebase.AccountService
 import global.app.globalintelligence.service.firebase.AuthResult
+import global.app.globalintelligence.service.generate.GenerateService
+import global.app.globalintelligence.service.translation.AvailableLanguage
+import global.app.globalintelligence.service.translation.TranslationResult
+import global.app.globalintelligence.service.translation.TranslationService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +35,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.collections.emptyList
+import kotlin.collections.plus
 
 
 data class PostUiState(
@@ -57,6 +63,7 @@ data class PostUiState(
     val isCommenting: Boolean = false,
     val fetchingComment: Boolean = false,
     val currentUserProfilePic: String? = null,
+    val currentUsername: String = "",
 
     // replay
     val replyingToCommentId: String? = null,
@@ -71,15 +78,32 @@ data class PostUiState(
     val isOwnProfile: Boolean = false,
     val isFollowing: Boolean = false,
     val isMutualFollow: Boolean = false,
+
+    val totalReelCount: Int = 0,
+    val totalPostCount: Int = 0,
+
+    val translationLoading: Boolean = false,
+    val translatedResult: TranslationResult = TranslationResult(),
+    val availableLanguages: List<AvailableLanguage> = emptyList(),
+    val loadLanguages: Boolean = false,
+
+    val currentTranslation: PreviousTranslation? = null,
+    val previousTranslations: List<PreviousTranslation> = emptyList(),
+    val clearingTranslations: Boolean = false
 )
 
 
 class PostViewModel(
-    private val accountService: AccountService
+    private val accountService: AccountService,
+    private val translationService: TranslationService,
+    private val generateService: GenerateService
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PostUiState())
     val uiState = _uiState.asStateFlow()
+
+    private val _aiSuggestState = MutableStateFlow(AiSuggestState())
+    val aiState = _aiSuggestState.asStateFlow()
 
     val currentUserId: String = accountService.currentUser?.uid ?: ""
 
@@ -260,6 +284,20 @@ class PostViewModel(
     }
 
 
+    fun getMyHistory(post: Post) {
+        val myMap = post.userTranslations[currentUserId] ?: emptyMap()
+
+        val history = myMap.map { (code, data) ->
+            PreviousTranslation(
+                targetLangCode = code.uppercase(),
+                targetLangName = data["targetName"] ?: "Unknown",
+                sourceLangName = data["sourceName"] ?: "Detect",
+                translatedText = data["text"] ?: ""
+            )
+        }
+
+        _uiState.update { it.copy(previousTranslations = history) }
+    }
 
 
 
@@ -269,7 +307,14 @@ class PostViewModel(
         .flatMapLatest { postId ->
             accountService.getUserPostById(postId = postId)
                 .onStart { _uiState.update { it.copy(fetchingUserPost = true) } }
-                .onEach { _uiState.update { it.copy(fetchingUserPost = false) } }
+                .onEach { post ->
+                    _uiState.update { it.copy(fetchingUserPost = false) }
+                    if (post == null) {
+                        _uiState.update { it.copy(errorMessage = "This post no longer exists") }
+                    } else {
+                        getMyHistory(post)
+                    }
+                }
                 .catch { e ->
                     _uiState.update { it.copy(
                         fetchingUserPost = false,
@@ -286,20 +331,24 @@ class PostViewModel(
 
 
 
-    init {
-        fetchLoggedInUserProfile()
-    }
+
     private fun fetchLoggedInUserProfile() {
         viewModelScope.launch {
             try {
                 val profile = accountService.getUserProfile()
-                _uiState.update { it.copy(currentUserProfilePic = profile.info.profileImageUri) }
+                _uiState.update { it.copy(
+                    currentUserProfilePic = profile.info.profileImageUri,
+                    currentUsername = profile.info.username
+                ) }
             } catch (e: Exception) {
 
             }
         }
     }
 
+    init {
+        fetchLoggedInUserProfile()
+    }
 
     private fun updateLocalPost(postId: String, update: (Post) -> Post) {
         postState.value = postState.value.copy(
@@ -341,11 +390,25 @@ class PostViewModel(
         if (userId == _targetUserId.value) return
 
         _targetUserId.value = userId
-
         userPostState.value = PaginationState()
+        userReelState.value = PaginationState()
+
+        _uiState.update { it.copy(
+            userBasicInfo = UserBasicInfo(),
+            userStats = UserStats(),
+            totalReelCount = 0,
+            totalPostCount = 0
+        ) }
+
         userPostPaginator.reset()
+        userReelsPaginator.reset()
 
         loadNextUserPosts()
+        loadNextUserReels()
+
+        getReelsCount()
+        getPostsCount()
+
     }
 
     fun loadNextUserPosts() {
@@ -387,6 +450,63 @@ class PostViewModel(
 
     private val _selectedImageUri = MutableStateFlow<Uri?>(null)
     val selectedImageUri = _selectedImageUri
+
+    var userReelState = mutableStateOf(PaginationState<Reel>())
+        private set
+
+    private val userReelsPaginator = DefaultPaginator(
+        initialKey = null as DocumentSnapshot?,
+        onLoadUpdated = { loading, initial ->
+            userReelState.value = userReelState.value.copy(isLoading = loading, isInitialLoading = initial)
+        },
+        onRequest = { lastDoc ->
+            val userId = _targetUserId.value
+            if (userId.isNullOrBlank()) {
+                Result.success(emptyList())
+            } else {
+                accountService.getUserReelsPaginated(userId, pageSize = 12, lastDocument = lastDoc)
+            }
+        },
+        getNextKey = { it.lastOrNull()?.second },
+        onError = { userReelState.value = userReelState.value.copy(error = it?.localizedMessage) },
+        onSuccess = { newReels, _ ->
+            userReelState.value = userReelState.value.copy(
+                items = userReelState.value.items + newReels.map { it.first },
+                endReached = newReels.isEmpty()
+            )
+        }
+    )
+
+    fun loadNextUserReels() {
+        if (userReelState.value.endReached || userReelState.value.isLoading) return
+        viewModelScope.launch { userReelsPaginator.loadNextItems() }
+    }
+
+    fun getReelsCount() {
+        viewModelScope.launch {
+            val userId = _targetUserId.value
+            if (userId != null) {
+                val count =  accountService.getUserReelsCount(userId)
+                _uiState.update { it.copy(totalReelCount = count) }
+            }
+
+        }
+    }
+
+    fun getPostsCount() {
+        viewModelScope.launch {
+            val userId = _targetUserId.value
+            if (userId != null) {
+                val count =  accountService.getUserPostsCount(userId)
+                _uiState.update { it.copy(totalPostCount = count) }
+            }
+
+        }
+    }
+
+    init {
+
+    }
 
 
     fun onUserReplyChanged(text: String) {
@@ -482,8 +602,8 @@ class PostViewModel(
                         commentId = "temp_${System.currentTimeMillis()}",
                         postId = postId,
                         userId = currentUserId,
-                        userName = _uiState.value.userBasicInfo.username,
-                        userProfilePic = _uiState.value.userBasicInfo.profileImageUri,
+                        userName = _uiState.value.currentUsername,
+                        userProfilePic = _uiState.value.currentUserProfilePic,
                         text = text,
                         timestamp = System.currentTimeMillis()
                     )
@@ -516,8 +636,8 @@ class PostViewModel(
                         commentId = "temp_${System.currentTimeMillis()}",
                         postId = postId,
                         userId = currentUserId,
-                        userName = _uiState.value.userBasicInfo.username,
-                        userProfilePic = _uiState.value.userBasicInfo.profileImageUri,
+                        userName = _uiState.value.currentUsername,
+                        userProfilePic = _uiState.value.currentUserProfilePic,
                         text = text,
                         timestamp = System.currentTimeMillis()
                     )
@@ -637,6 +757,123 @@ class PostViewModel(
         }
     }
 
+    fun loadLanguages() {
+        if (_uiState.value.availableLanguages.isNotEmpty()) return
+        _uiState.update { it.copy(loadLanguages = true) }
+        viewModelScope.launch {
+            translationService.getSupportedLanguages()
+                .onSuccess { list ->
+                _uiState.update {
+                    it.copy(availableLanguages = list, loadLanguages = false)
+                } }
+
+                .onFailure { e -> _uiState.update { it.copy(loadLanguages = false, errorMessage = e.localizedMessage) } }
+        }
+    }
+
+
+    fun translateText(
+        postId: String,
+        text: String,
+        targetName: String,
+        targetCode: String,
+        sourceName: String?
+    ) {
+        _uiState.update { it.copy(translationLoading = true) }
+        viewModelScope.launch {
+            translationService.translateText(postId = postId, text = text,
+                targetCode = targetCode,
+                sourceName = sourceName ?: "Detect",
+                targetName = targetName,
+            )
+                .onSuccess { translated ->
+                    val result = PreviousTranslation(
+                        targetLangCode = targetCode.uppercase(),
+                        targetLangName = targetName,
+                        translatedText = translated,
+                        sourceLangName = sourceName ?: "Detect"
+                    )
+                    _uiState.update {
+                        it.copy(currentTranslation = result, translationLoading = false)
+                    } }
+                .onFailure { e -> _uiState.update { it.copy(translationLoading = false, errorMessage = e.localizedMessage) } }
+        }
+    }
+
+
+    fun clearAllMyTranslations(postId: String) {
+        if (postId.isBlank()) return
+        _uiState.update { it.copy(clearingTranslations = true) }
+        viewModelScope.launch {
+            _uiState.update { it.copy(
+                previousTranslations = emptyList(),
+                currentTranslation = null
+            ) }
+
+            when (val result = translationService.clearMyTranslationHistory(postId)) {
+                is AuthResult.Success ->  _uiState.update { it.copy(clearingTranslations = false) }
+                is AuthResult.Error -> _uiState.update { it.copy(errorMessage = "Failed to clear history: ${result.message}", clearingTranslations = false) }
+
+            }
+        }
+    }
+
+    fun updateCurrentTranslation(translation: PreviousTranslation) {
+        _uiState.update { it.copy(currentTranslation = translation) }
+    }
+
+    fun clearOnlyCurrentTranslation() {
+        _uiState.update { it.copy( currentTranslation = null) }
+    }
+    fun clearCurrentTranslation() { _uiState.update { it.copy( currentTranslation = null, previousTranslations = emptyList()) } } // This makes the big blue card disappear ) } }
+
+
+    fun onLengthChanged(length: Int) {
+        _aiSuggestState.update { it.copy(targetLength = length) }
+    }
+
+    fun onQueryChanged(query: String) {
+        _aiSuggestState.update { it.copy(query = query) }
+    }
+
+    fun onIsOpen(isOpen: Boolean) {
+        _aiSuggestState.update { it.copy(isOpen = isOpen) }
+    }
+
+    fun generateSuggestions(query: String) {
+        if (query.isBlank()) return
+        _aiSuggestState.update { it.copy(
+            query = query,
+            isLoading = true,
+            suggestions = emptyList(),
+            error = null,
+            targetLength = _aiSuggestState.value.targetLength
+        ) }
+
+        viewModelScope.launch {
+            generateService.generateSuggestions(
+                query = _aiSuggestState.value.query,
+                length = _aiSuggestState.value.targetLength
+            )
+                .onSuccess { suggestions ->
+                    _aiSuggestState.update {
+                        it.copy(
+                            suggestions = suggestions,
+                            isLoading = false
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _aiSuggestState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = error.message
+                        )
+                    }
+                }
+
+        }
+    }
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
     }

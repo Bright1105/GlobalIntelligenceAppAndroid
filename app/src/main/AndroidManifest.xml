@@ -16,6 +16,11 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.GlobalIntelligence">
+
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-8655486117344269~7833016266" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -30,9 +35,20 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="globalintelligence.app" android:pathPrefix="/reels" />
+                <data android:scheme="https" />
+                <data android:host="globalintelligence.app" />
+                <data android:pathPrefix="/reels" />
+                <data android:pathPrefix="/posts" />
+                <data android:pathPrefix="/profile" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".notification.MyFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>
