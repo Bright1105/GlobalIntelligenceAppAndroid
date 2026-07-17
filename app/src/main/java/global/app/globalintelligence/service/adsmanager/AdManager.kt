@@ -10,6 +10,11 @@ import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 
 private const val TEST_ID = "ca-app-pub-3940256099942544/5224354917"
+
+data class AdsState(
+    val rewardedAd: RewardedAd? = null
+)
+
 object AdManager {
 
 
