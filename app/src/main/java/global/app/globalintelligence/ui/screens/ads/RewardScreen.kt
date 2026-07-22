@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,7 +46,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import global.app.globalintelligence.AppViewModelProvider
 import global.app.globalintelligence.service.adsmanager.AdManager
+import global.app.globalintelligence.service.adsmanager.AdsState
+import global.app.globalintelligence.ui.screens.common.GlobalAnimate
+import global.app.globalintelligence.ui.screens.common.GlobalAnimateContent
 import global.app.globalintelligence.ui.theme.AppDimens
 import global.app.globalintelligence.ui.theme.gradient
 
@@ -53,8 +60,14 @@ import global.app.globalintelligence.ui.theme.gradient
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RewardScreen(
-    popUp: () -> Unit
+    popUp: () -> Unit,
+    viewModel: RewardViewModel = viewModel(factory = AppViewModelProvider.Factory)
 ) {
+    val context = LocalContext.current
+    val adsState = viewModel.adsState.collectAsStateWithLifecycle()
+    val creditsState = viewModel.creditsState.collectAsStateWithLifecycle()
+
+
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -86,17 +99,25 @@ fun RewardScreen(
             modifier = Modifier.fillMaxSize().background(Color(0xFFF8F9FB)).padding(innerPadding).padding(AppDimens.paddingLarge),
             verticalArrangement = Arrangement.spacedBy(AppDimens.paddingLarge)
         ) {
-            CreditHeader(totalCredits = "1,250", earnedToday = "126")
+            CreditHeader(totalCredits = creditsState.value.totalCredits.toString(), earnedToday = creditsState.value.earnedToday.toString())
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(AppDimens.paddingMedium)
             ) {
                 StatCard(Modifier.weight(1f), R.drawable.calendar, "2", "Ads Today", Color.Blue)
-                StatCard(Modifier.weight(1f), R.drawable.loyalty, "125", "Today", Color(0xFF4CAF50))
+                StatCard(Modifier.weight(1f), R.drawable.loyalty, creditsState.value.earnedToday.toString(), "Today", Color(0xFF4CAF50))
                 StatCard(Modifier.weight(1f), R.drawable.trend, "225", "this Week", Color(0xFF9C27B0))
             }
             AdItemCard(
-                onRewardEarned = {}
+                adsState = adsState.value,
+                onShowAd = { activity ->
+                    viewModel.showAd(
+                        activity = activity,
+                        onAdNotReady = {
+                            Toast.makeText(context, "Ad is still loading...", Toast.LENGTH_LONG).show()
+                        }
+                    )
+                }
             )
         }
     }
@@ -186,13 +207,15 @@ private fun StatCard(modifier: Modifier = Modifier, icon: Int, value: String, la
 
 
 @Composable
-private fun AdItemCard(onRewardEarned: (Int) -> Unit) {
+private fun AdItemCard(
+    adsState: AdsState,
+    onShowAd: (Activity) -> Unit
+) {
     val context = LocalContext.current
     val activity = context as? Activity
 
-    LaunchedEffect(Unit) {
-        AdManager.loadRewardedAd(context)
-    }
+    val isLoaded = adsState.rewardedAd != null
+    val isLoading = adsState.isAdLoading
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -225,33 +248,34 @@ private fun AdItemCard(onRewardEarned: (Int) -> Unit) {
                 Button(
                     onClick = {
                         activity?.let {
-                            AdManager.showRewardedAd(
-                                activity = it,
-                                onRewardEarned = { amount -> onRewardEarned(amount) },
-                                onAdNoReady = {
-                                    Toast.makeText(context, "Ad is still loading, try again in a moment",
-                                        Toast.LENGTH_LONG).show()
-                                }
-                            )
+                           onShowAd(it)
                         }
                     },
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    enabled = !AdManager.isAdLoaded(),
+                    enabled = !isLoading,
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isLoading) Color.Gray else Color.Transparent),
                     modifier = Modifier.background(gradient, RoundedCornerShape(12.dp))
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!AdManager.isAdLoaded()) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                modifier = Modifier.size(24.dp)
-                            )
+                    GlobalAnimateContent(isLoading) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (it) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Loading....")
+                            } else {
+                                Text(
+                                    text = "Watch ->" ,
+                                    color = Color.White
+                                )
+
+
+                            }
                         }
-                        Text(
-                            text = if (AdManager.isAdLoaded()) "Watch ->" else "Loading" ,
-                            color = Color.White
-                        )
+
                     }
                 }
             }

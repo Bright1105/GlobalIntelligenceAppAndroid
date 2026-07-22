@@ -2,6 +2,7 @@ package global.app.globalintelligence.ui.screens.posts
 
 import android.annotation.SuppressLint
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
@@ -101,6 +102,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -204,7 +206,7 @@ fun PostScreen(
 
     LaunchedEffect(shouldLoadMorePost.value) {
         if (shouldLoadMorePost.value && !postState.isLoading && !postState.endReached) {
-            viewModel.loadNextPosts()
+            viewModel.loadNextPost()
         }
     }
 
@@ -295,7 +297,7 @@ fun PostScreen(
                     PullToRefreshBox(
                         isRefreshing = postState.isLoading,
                         onRefresh = {
-                            viewModel.loadNextPosts()
+                            viewModel.loadNextPost()
                         },
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -1283,6 +1285,8 @@ private fun AiSuggestion(
 
     val lengths = listOf(50, 100, 150, 200, 250, 300, 400, 500)
 
+    val context = LocalContext.current
+
     Column(
         modifier = Modifier.fillMaxWidth()
             .padding(vertical = AppDimens.paddingMedium, horizontal = AppDimens.paddingMedium)
@@ -1335,7 +1339,10 @@ private fun AiSuggestion(
                         fontWeight = FontWeight.Bold
                     )
                     Button(
-                        onClick = { viewModel.generateSuggestions(aiSuggestions.query)},
+                        onClick = {
+                            Toast.makeText(context, "coming soon", Toast.LENGTH_LONG).show()
+                            //viewModel.generateSuggestions(aiSuggestions.query)
+                        },
                         enabled = !aiSuggestions.isLoading,
                         colors = ButtonDefaults.buttonColors(containerColor = purpleTheme),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),

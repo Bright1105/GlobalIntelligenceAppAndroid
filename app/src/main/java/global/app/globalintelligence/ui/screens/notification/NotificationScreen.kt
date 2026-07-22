@@ -54,7 +54,7 @@ fun NotificationScreen(
     viewModel: NotificationViewModel,
     navigateTo: (String, String, String) -> Unit
 ) {
-    val state = viewModel.state.value
+    val state = viewModel.notificationState.value
 
     GlobalAnimateContent(state.items.isEmpty()) { ifEmpty ->
         if (ifEmpty) {

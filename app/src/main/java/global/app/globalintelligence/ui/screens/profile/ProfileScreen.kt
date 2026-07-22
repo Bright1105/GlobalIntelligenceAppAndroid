@@ -180,7 +180,7 @@ fun ProfileScreen(
 
     LaunchedEffect(pagerState.currentPage) {
         when (pagerState.currentPage) {
-            0 -> { viewModel.loadNextUserPost() }
+            0 -> { viewModel.loadNextUserPosts() }
             1 -> { viewModel.loadNextUserLikedPost() }
             2 -> { viewModel.loadNextUserReels() }
         }
@@ -235,7 +235,7 @@ fun ProfileScreen(
     val density = LocalDensity.current
     val collapsibleHeightPx = with(density) { headerInfoHeight.toPx() }
 
-    var headerOffsetHeightPx = remember { derivedStateOf { headerOffsetAnim.value }}
+    val headerOffsetHeightPx = remember { derivedStateOf { headerOffsetAnim.value }}
 
     // 2. COORDINATED SCROLL CONNECTION
     val nestedScrollConnection = remember {
@@ -392,7 +392,7 @@ fun ProfileScreen(
                                     0 -> {
                                         PostsTabContent(
                                             postState = userPostState,
-                                            onLoadNextPost = { viewModel.loadNextUserPost() },
+                                            onLoadNextPost = { viewModel.loadNextUserPosts() },
                                             onPostClicked = { postId, userId ->
                                                 onPostClicked(postId, userId)
                                             },
@@ -652,7 +652,7 @@ private fun LikedTabContent(
 
     LaunchedEffect(shouldLoadMore.value) {
         if (shouldLoadMore.value && !postState.isLoading && !postState.endReached) {
-            viewModel.loadNextUserPost()
+            viewModel.loadNextUserLikedPost()
         }
     }
 

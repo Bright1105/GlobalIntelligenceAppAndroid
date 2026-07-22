@@ -13,6 +13,7 @@ import global.app.globalintelligence.model.PreviousTranslation
 import global.app.globalintelligence.model.Reel
 import global.app.globalintelligence.model.UserBasicInfo
 import global.app.globalintelligence.model.UserStats
+import global.app.globalintelligence.notification.AppNotification
 import global.app.globalintelligence.pagination.DefaultPaginator
 import global.app.globalintelligence.pagination.PaginationState
 import global.app.globalintelligence.service.firebase.AccountService
@@ -22,13 +23,16 @@ import global.app.globalintelligence.service.translation.AvailableLanguage
 import global.app.globalintelligence.service.translation.TranslationResult
 import global.app.globalintelligence.service.translation.TranslationService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -107,99 +111,195 @@ class PostViewModel(
 
     val currentUserId: String = accountService.currentUser?.uid ?: ""
 
-    var postState = mutableStateOf(PaginationState<Post>())
-        private set
-
-    var userPostState = mutableStateOf(PaginationState<Post>())
-        private set
-
-    var commentState = mutableStateOf(PaginationState<Comment>())
-        private set
 
     var newCategoryState = mutableStateOf(PaginationState<NewCategory>())
         private set
 
 
 
-    private val postPaginator = DefaultPaginator(
-        initialKey = null as DocumentSnapshot?,
-        onLoadUpdated = { isLoading, isInitial ->
-            postState.value = postState.value.copy(isLoading = isLoading, isInitialLoading = isInitial)
-        },
-        onRequest = { lastDoc ->
-            accountService.getPostsPaginated(pageSize = 10, lastDocument = lastDoc)
-        },
-        getNextKey = { results -> results.lastOrNull()?.second },
-        onError = { postState.value = postState.value.copy(error = it?.localizedMessage) },
-        onSuccess = { newPairs, _ ->
-            postState.value = postState.value.copy(
-                items = postState.value.items + newPairs.map { it.first },
-                endReached = newPairs.isEmpty(),
-                error = null
-            )
+    private val _postPageFlows = MutableStateFlow<List<Flow<List<Pair<Post, DocumentSnapshot>>>>>(emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val posts: StateFlow<List<Post>> = _postPageFlows
+        .flatMapLatest { flows ->
+            if (flows.isEmpty()) flowOf(emptyList())
+            else combine(flows) { pages ->
+                pages.flatMap {  page -> page.map { it.first } }
+            }
         }
-    )
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private var lastPostDocument: DocumentSnapshot? = null
+
+    var postState = mutableStateOf(PaginationState<Post>())
+        private set
+
+    init {
+        viewModelScope.launch {
+            posts.collect { items ->
+                postState.value = postState.value.copy(items = items)
+            }
+        }
+        loadNextPost()
+    }
+    fun loadNextPost() {
+        if (postState.value.endReached || postState.value.isLoading) return
+
+        postState.value = postState.value.copy(isLoading = true)
+
+        val isInitial = lastPostDocument == null
+        postState.value = postState.value.copy(
+            isLoading = true,
+            isInitialLoading = isInitial
+        )
+        val newPageFlow = accountService.getPostsStream(10, lastPostDocument)
+            .onEach { page ->
+                if (page.isNotEmpty()) {
+                    lastPostDocument = page.last().second
+                }
+                postState.value = postState.value.copy(
+                    isLoading = false,
+                    isInitialLoading = false,
+                    endReached = page.isEmpty()
+                )
+            }
+
+        _postPageFlows.update { it + newPageFlow }
+    }
+
+
+
+
 
     private val _targetUserId = MutableStateFlow<String?>(null)
 
-    private val userPostPaginator = DefaultPaginator(
-        initialKey = null as DocumentSnapshot?,
-        onLoadUpdated = { isLoading, isInitial ->
-            userPostState.value = userPostState.value.copy(isLoading = isLoading, isInitialLoading = isInitial)
-         },
-        onRequest = { lastDoc ->
-            val userId = _targetUserId.value
-            if (userId.isNullOrBlank()) {
-                Result.success(emptyList())
-            } else {
-                accountService.getUserPostsPaginated(
-                    userId = userId,
-                    pageSize = 10,
-                    lastDocument = lastDoc
+    private val _userPostPageFlow = MutableStateFlow<List<Flow<List<Pair<Post, DocumentSnapshot>>>>>(emptyList())
+
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userPost: StateFlow<List<Post>> = _userPostPageFlow
+        .flatMapLatest { flows ->
+            if (flows.isEmpty()) flowOf(emptyList())
+            else combine(flows) { pages ->
+                pages.flatMap {  page -> page.map { it.first } }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private var lastUserPostDocument: DocumentSnapshot? = null
+
+    var userPostState = mutableStateOf(PaginationState<Post>())
+
+    init {
+        viewModelScope.launch {
+            userPost.collect { items ->
+                userPostState.value = userPostState.value.copy(items = items)
+            }
+        }
+        loadNextUserPosts()
+    }
+
+    fun loadNextUserPosts() {
+        if (userPostState.value.endReached || userPostState.value.isLoading || _targetUserId.value.isNullOrBlank()) return
+
+        userPostState.value = userPostState.value.copy(isLoading = true)
+
+        val isInitial = lastUserPostDocument == null
+
+        userPostState.value = userPostState.value.copy(
+            isLoading = true,
+            isInitialLoading = isInitial
+        )
+
+        val newPageFlow = accountService.getUserPostsStream(
+            _targetUserId.value!!,
+            10,
+            lastUserPostDocument
+        )
+            .onEach { page ->
+                if (page.isNotEmpty()) {
+                    lastUserPostDocument = page.last().second
+                }
+                userPostState.value = userPostState.value.copy(
+                    isLoading = false,
+                    isInitialLoading = false,
+                    endReached = page.isEmpty()
                 )
             }
-        },
-        getNextKey = { results -> results.lastOrNull()?.second },
-        onError = { userPostState.value = userPostState.value.copy(error = it?.localizedMessage) },
-        onSuccess = { newPairs, _ ->
-            userPostState.value = userPostState.value.copy(
-                items = userPostState.value.items + newPairs.map { it.first },
-                endReached = newPairs.isEmpty(),
-                error = null
-            )
-        }
-    )
 
+        _userPostPageFlow.update { it + newPageFlow }
+    }
 
     private val _currentPostId = MutableStateFlow<String?>(null)
 
+    private val _commentPageFlows = MutableStateFlow<List<Flow<List<Pair<Comment, DocumentSnapshot>>>>>(emptyList())
 
-    private val commentPaginator = DefaultPaginator(
-        initialKey = null as DocumentSnapshot?,
-        onLoadUpdated = { isLoading, isInitial ->
-            commentState.value = commentState.value.copy(isLoading = isLoading, isInitialLoading = isInitial)},
-        onRequest = { lastDoc ->
-            val commentPostId = _currentPostId.value
-            if (commentPostId.isNullOrBlank()) {
-                Result.success(emptyList())
-            } else {
-                accountService.getCommentPaginated(
-                    postId = commentPostId,
-                    pageSize = 10,
-                    lastDocument = lastDoc
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val comments: StateFlow<List<Comment>> = _commentPageFlows
+        .flatMapLatest { flows ->
+            if (flows.isEmpty()) flowOf(emptyList())
+            else combine(flows) { pages ->
+                pages.flatMap {  page -> page.map { it.first } }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private var lastCommentDocument: DocumentSnapshot? = null
+
+    var commentState = mutableStateOf(PaginationState<Comment>())
+
+    init {
+        viewModelScope.launch {
+            comments.collect { items ->
+                commentState.value = commentState.value.copy(items = items)
+            }
+        }
+        loadNextComment()
+    }
+
+    fun loadNextComment() {
+        if (commentState.value.endReached || commentState.value.isLoading || _currentPostId.value.isNullOrBlank()) return
+
+        commentState.value = commentState.value.copy(isLoading = true)
+
+        val isInitial = lastCommentDocument == null
+
+        commentState.value = commentState.value.copy(
+            isLoading = true,
+            isInitialLoading = isInitial
+        )
+
+        val newPageFlow = accountService.getCommentStream(
+            _currentPostId.value!!,
+            10,
+            lastCommentDocument
+        )
+            .onEach { page ->
+                if (page.isNotEmpty()) {
+                    lastCommentDocument = page.last().second
+                }
+                commentState.value = commentState.value.copy(
+                    isLoading = false,
+                    isInitialLoading = false,
+                    endReached = page.isEmpty()
                 )
             }
-        },
-        getNextKey = { results -> results.lastOrNull()?.second },
-        onError = { commentState.value = commentState.value.copy(error = it?.localizedMessage) },
-        onSuccess = { newPairs, _ ->
-            commentState.value = commentState.value.copy(
-                items = commentState.value.items + newPairs.map { it.first },
-                endReached = newPairs.isEmpty(),
-                error = null
-            )
-        }
-    )
+
+        _commentPageFlows.update { it + newPageFlow }
+    }
+
 
     private val newCategoryPaginator = DefaultPaginator(
         initialKey = null as DocumentSnapshot?,
@@ -271,17 +371,15 @@ class PostViewModel(
 
 
 
-    init {
-        loadNextPosts()
-    }
+
 
     fun loadNextCategories() {
         viewModelScope.launch { newCategoryPaginator.loadNextItems() }
     }
 
-    fun loadNextPosts() {
-        viewModelScope.launch { postPaginator.loadNextItems() }
-    }
+//    fun loadNextPosts() {
+//        viewModelScope.launch { postPaginator.loadNextItems() }
+//    }
 
 
     fun getMyHistory(post: Post) {
@@ -366,10 +464,6 @@ class PostViewModel(
         )
     }
 
-    fun loadNextComment() {
-        viewModelScope.launch { commentPaginator.loadNextItems() }
-    }
-
     fun fetchUserPost(postId: String, userId: String) {
         if (postId == _currentPostId.value) return
         setCommentId(postId)
@@ -382,7 +476,8 @@ class PostViewModel(
         _currentPostId.value = postId
 
         commentState.value = PaginationState()
-        commentPaginator.reset()
+       // commentPaginator.reset()
+
         loadNextComment()
     }
 
@@ -400,8 +495,8 @@ class PostViewModel(
             totalPostCount = 0
         ) }
 
-        userPostPaginator.reset()
-        userReelsPaginator.reset()
+        //userPostPaginator.reset()
+        //userReelsPaginator.reset()
 
         loadNextUserPosts()
         loadNextUserReels()
@@ -411,11 +506,6 @@ class PostViewModel(
 
     }
 
-    fun loadNextUserPosts() {
-        viewModelScope.launch {
-            userPostPaginator.loadNextItems()
-        }
-    }
 
     fun fetchUserProfile(userId: String) {
         if (userId.isBlank()) return
@@ -451,36 +541,66 @@ class PostViewModel(
     private val _selectedImageUri = MutableStateFlow<Uri?>(null)
     val selectedImageUri = _selectedImageUri
 
-    var userReelState = mutableStateOf(PaginationState<Reel>())
-        private set
 
-    private val userReelsPaginator = DefaultPaginator(
-        initialKey = null as DocumentSnapshot?,
-        onLoadUpdated = { loading, initial ->
-            userReelState.value = userReelState.value.copy(isLoading = loading, isInitialLoading = initial)
-        },
-        onRequest = { lastDoc ->
-            val userId = _targetUserId.value
-            if (userId.isNullOrBlank()) {
-                Result.success(emptyList())
-            } else {
-                accountService.getUserReelsPaginated(userId, pageSize = 12, lastDocument = lastDoc)
+    private val _userReelPageFlows = MutableStateFlow<List<Flow<List<Pair<Reel, DocumentSnapshot>>>>>(emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val userReels: StateFlow<List<Reel>> = _userReelPageFlows
+        .flatMapLatest { flows ->
+            if (flows.isEmpty()) flowOf(emptyList())
+            else combine(flows) { pages ->
+                pages.flatMap {  page -> page.map { it.first } }
             }
-        },
-        getNextKey = { it.lastOrNull()?.second },
-        onError = { userReelState.value = userReelState.value.copy(error = it?.localizedMessage) },
-        onSuccess = { newReels, _ ->
-            userReelState.value = userReelState.value.copy(
-                items = userReelState.value.items + newReels.map { it.first },
-                endReached = newReels.isEmpty()
-            )
         }
-    )
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private var lastUserReelDocument: DocumentSnapshot? = null
+    var userReelState = mutableStateOf(PaginationState<Reel>())
+
+    init {
+        viewModelScope.launch {
+            userReels.collect { items ->
+                userReelState.value = userReelState.value.copy(items = items)
+            }
+        }
+        loadNextUserReels()
+    }
 
     fun loadNextUserReels() {
-        if (userReelState.value.endReached || userReelState.value.isLoading) return
-        viewModelScope.launch { userReelsPaginator.loadNextItems() }
+        if (userReelState.value.endReached || userReelState.value.isLoading || _targetUserId.value.isNullOrBlank()) return
+
+        userReelState.value = userReelState.value.copy(isLoading = true)
+
+        val isInitial = lastUserReelDocument == null
+
+        userReelState.value = userReelState.value.copy(
+            isLoading = true,
+            isInitialLoading = isInitial
+        )
+
+        val newPageFlow = accountService.getUserReelsStream(
+            _targetUserId.value!!,
+            10,
+            lastUserReelDocument
+        )
+            .onEach { page ->
+                if (page.isNotEmpty()) {
+                    lastUserReelDocument = page.last().second
+                }
+                userReelState.value = userReelState.value.copy(
+                    isLoading = false,
+                    isInitialLoading = false,
+                    endReached = page.isEmpty()
+                )
+            }
+
+        _userReelPageFlows.update { it + newPageFlow }
     }
+
 
     fun getReelsCount() {
         viewModelScope.launch {
@@ -504,9 +624,7 @@ class PostViewModel(
         }
     }
 
-    init {
 
-    }
 
 
     fun onUserReplyChanged(text: String) {
@@ -528,53 +646,19 @@ class PostViewModel(
     }
 
     fun toggleCommentLike(commentId: String) {
-        val userId = currentUserId
-
-        updateLocalComment(commentId) { post ->
-            val isLiked = post.likedBy.contains(userId)
-            post.copy(
-                likedBy = if (isLiked) post.likedBy - userId else post.likedBy + userId,
-                likesCount = if (isLiked) (post.likesCount - 1).coerceAtLeast(0) else post.likesCount + 1
-            )
-        }
         viewModelScope.launch {
             val result = accountService.toggleCommentLike(commentId)
 
             if (result is AuthResult.Error) {
-                updateLocalComment(commentId) { post ->
-                    val isLiked = post.likedBy.contains(userId)
-                    post.copy(
-                        likedBy = if (isLiked) post.likedBy - userId else post.likedBy + userId,
-                        likesCount = if (isLiked) (post.likesCount - 1).coerceAtLeast(0) else post.likesCount + 1
-                    )
-                }
                 _uiState.update { it.copy(errorMessage = result.message) }
             }
         }
     }
 
     fun toggleLike(postId: String) {
-        val userId = currentUserId
-
-        updateLocalPost(postId) { post ->
-            val isLiked = post.likedBy.contains(userId)
-            post.copy(
-                likedBy = if (isLiked) post.likedBy - userId else post.likedBy + userId,
-                likesCount = if (isLiked) (post.likesCount - 1).coerceAtLeast(0) else post.likesCount + 1
-            )
-        }
-
-
         viewModelScope.launch {
             val result = accountService.toggleLike(postId = postId)
             if (result is AuthResult.Error) {
-                updateLocalPost(postId) { post ->
-                    val isLiked = post.likedBy.contains(userId)
-                    post.copy(
-                        likedBy = if (isLiked) post.likedBy - userId else post.likedBy + userId,
-                        likesCount = if (isLiked) (post.likesCount - 1).coerceAtLeast(0) else post.likesCount + 1
-                    )
-                }
                 _uiState.update { it.copy(errorMessage = result.message) }
             }
         }
@@ -596,20 +680,6 @@ class PostViewModel(
             _uiState.update { it.copy(isCommenting = true) }
             when (val result = accountService.addComment(postId, text, state.replyingToCommentId ?: "")) {
                 is AuthResult.Success -> {
-                    updateLocalPost(postId) { it.copy(commentsCount = it.commentsCount + 1)}
-
-                    val newComment = Comment(
-                        commentId = "temp_${System.currentTimeMillis()}",
-                        postId = postId,
-                        userId = currentUserId,
-                        userName = _uiState.value.currentUsername,
-                        userProfilePic = _uiState.value.currentUserProfilePic,
-                        text = text,
-                        timestamp = System.currentTimeMillis()
-                    )
-                    commentState.value = commentState.value.copy(
-                        items = listOf(newComment) + commentState.value.items
-                    )
                     _uiState.update { it.copy(commentText = "", isCommenting = false, replyingToCommentId = null, replyingToUsername = null) }
                 }
                 is AuthResult.Error -> {
@@ -630,20 +700,6 @@ class PostViewModel(
 
             when (val result = accountService.addComment(postId, finalText, parentCommentId)) {
                 is AuthResult.Success -> {
-                    updateLocalPost(postId) { it.copy(commentsCount = it.commentsCount + 1)}
-
-                    val newComment = Comment(
-                        commentId = "temp_${System.currentTimeMillis()}",
-                        postId = postId,
-                        userId = currentUserId,
-                        userName = _uiState.value.currentUsername,
-                        userProfilePic = _uiState.value.currentUserProfilePic,
-                        text = text,
-                        timestamp = System.currentTimeMillis()
-                    )
-                    commentState.value = commentState.value.copy(
-                        items = listOf(newComment) + commentState.value.items
-                    )
                     _uiState.update { it.copy(
                         userReply = "",
                         isCommenting = false,
@@ -725,27 +781,6 @@ class PostViewModel(
             when (val result = accountService.createPost(postToSave, _selectedImageUri.value)) {
                 is AuthResult.Success -> {
 
-                    val newlyCreatedPost = Post(
-                        postId = "temp_${System.currentTimeMillis()}",
-                        userId = currentUserId,
-                        userName = currentState.userBasicInfo.username,
-                        userFullName = currentState.userBasicInfo.fullName,
-                        userProfilePic = currentState.userBasicInfo.profileImageUri,
-                        content = postToSave.content,
-                        imageUrl = _selectedImageUri.value?.toString(), // Local URI works for Coil display
-                        category = postToSave.category,
-                        timestamp = System.currentTimeMillis()
-                    )
-
-                    postState.value = postState.value.copy(
-                        items = listOf(newlyCreatedPost) + postState.value.items
-                    )
-
-                    if (currentState.isOwnProfile || _targetUserId.value == currentUserId) {
-                        userPostState.value = userPostState.value.copy(
-                            items = listOf(newlyCreatedPost) + userPostState.value.items
-                        )
-                    }
                     _uiState.update { PostUiState(userBasicInfo = currentState.userBasicInfo) }
                     _selectedImageUri.value = null
                     onSuccess()

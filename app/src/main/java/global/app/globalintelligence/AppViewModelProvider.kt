@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import global.app.globalintelligence.ui.screens.ads.RewardViewModel
 import global.app.globalintelligence.ui.screens.followerAndFollowing.FollowViewModel
 import global.app.globalintelligence.ui.screens.notification.NotificationViewModel
 import global.app.globalintelligence.ui.screens.posts.PostViewModel
@@ -38,6 +39,11 @@ object AppViewModelProvider  {
                 application = globalApp()
             )
         }
+
+        initializer { RewardViewModel(
+            adManager = globalApp().container.adManager,
+            accountService = globalApp().container.accountService
+        ) }
 
         initializer { FollowViewModel(accountService = globalApp().container.accountService) }
         initializer { NotificationViewModel(accountService = globalApp().container.accountService) }

@@ -20,7 +20,7 @@ interface GenerateService {
 class GenerateServiceImpl : GenerateService {
 
     private val generativeModel = Firebase.ai.generativeModel(
-        modelName = "gemini-1.5-flash",
+        modelName = "gemini-2.5-flash",
         systemInstruction = content {
             text("You are a search suggestion engine. You output only valid JSON.")
         },
@@ -55,12 +55,13 @@ class GenerateServiceImpl : GenerateService {
                 .removeSurrounding("```json", "```")
                 .trim()
 
-            Json.decodeFromString<SuggestionResponse>(cleanJson)
+            json.decodeFromString<SuggestionResponse>(cleanJson)
                 .suggestions
         } .onFailure { error ->
-            if (error.message?.contains("AppCheck") == true) {
-                Log.e("GenerateServiceImpl", "AppCheck error: ${error.message}")
+            if (error.message?.contains("AppCheck", ignoreCase = true) == true) {
+                Log.e("GenerateServiceImpl", "AppCheck error")
             }
+            Log.e("GenerateServiceImpl", "Generation failed", error)
         }
     }
 }

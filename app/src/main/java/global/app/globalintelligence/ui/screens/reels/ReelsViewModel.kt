@@ -23,8 +23,17 @@ import global.app.globalintelligence.pagination.PaginationState
 import global.app.globalintelligence.service.firebase.AccountService
 import global.app.globalintelligence.service.firebase.AuthResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -190,48 +199,116 @@ class ReelsViewModel(
     }
 
 
-    private val reelPaginator = DefaultPaginator(
-        initialKey = null as DocumentSnapshot?,
-        onLoadUpdated = { loading, initial ->
-            reelState.value = reelState.value.copy(isLoading = loading, isInitialLoading = initial)
-        },
-        onRequest = { lastDoc -> accountService.getReelsPaginated(10, lastDoc) },
-        getNextKey = { it.lastOrNull()?.second },
-        onError = {},
-        onSuccess = { pairs, _ ->
-            reelState.value = reelState.value.copy(
-                items = reelState.value.items + pairs.map { it.first },
-                endReached = pairs.isEmpty()
-            )
-        }
-    )
+    private val _reelPageFlows = MutableStateFlow<List<Flow<List<Pair<Reel, DocumentSnapshot>>>>>(emptyList())
 
-    private val commentPaginator = DefaultPaginator(
-        initialKey = null as DocumentSnapshot?,
-        onLoadUpdated = { isLoading, isInitial ->
-            commentState.value = commentState.value.copy(isLoading = isLoading, isInitialLoading = isInitial)},
-        onRequest = { lastDoc ->
-            val commentPostId = _uiState.value.reelId
-            if (commentPostId.isBlank()) {
-                Result.success(emptyList())
-            } else {
-                accountService.getCommentPaginated(
-                    postId = commentPostId,
-                    pageSize = 10,
-                    lastDocument = lastDoc
+    @OptIn(ExperimentalCoroutinesApi::class)
+   val reels: StateFlow<List<Reel>> = _reelPageFlows
+       .flatMapLatest { flows ->
+           if (flows.isEmpty()) flowOf(emptyList())
+           else combine(flows) { pages ->
+               pages.flatMap {  page -> page.map { it.first } }
+           }
+       }
+       .stateIn(
+           scope = viewModelScope,
+           started = SharingStarted.WhileSubscribed(5000),
+           initialValue = emptyList()
+       )
+
+    private var lastReelDocument: DocumentSnapshot? = null
+
+    init {
+        viewModelScope.launch {
+            reels.collect { items ->
+                reelState.value = reelState.value.copy(items = items)
+            }
+        }
+        loadNextReel()
+    }
+    fun loadNextReel() {
+        if (reelState.value.endReached || reelState.value.isLoading) return
+
+        reelState.value = reelState.value.copy(isLoading = true)
+
+        val isInitial = lastReelDocument == null
+        reelState.value = reelState.value.copy(
+            isLoading = true,
+            isInitialLoading = isInitial
+        )
+        val newPageFlow = accountService.getReelsStream(10, lastReelDocument)
+            .onEach { page ->
+                if (page.isNotEmpty()) {
+                    lastReelDocument = page.last().second
+                }
+                reelState.value = reelState.value.copy(
+                    isLoading = false,
+                    isInitialLoading = false,
+                    endReached = page.isEmpty()
                 )
             }
-        },
-        getNextKey = { results -> results.lastOrNull()?.second },
-        onError = { commentState.value = commentState.value.copy(error = it?.localizedMessage) },
-        onSuccess = { newPairs, _ ->
-            commentState.value = commentState.value.copy(
-                items = commentState.value.items + newPairs.map { it.first },
-                endReached = newPairs.isEmpty(),
-                error = null
-            )
+
+        _reelPageFlows.update { it + newPageFlow }
+    }
+
+    private val _commentPageFlows = MutableStateFlow<List<Flow<List<Pair<Comment, DocumentSnapshot>>>>>(emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val comments: StateFlow<List<Comment>> = _commentPageFlows
+        .flatMapLatest { flows ->
+            if (flows.isEmpty()) flowOf(emptyList())
+            else combine(flows) { pages ->
+                pages.flatMap {  page -> page.map { it.first } }
+            }
         }
-    )
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private var lastCommentDocument: DocumentSnapshot? = null
+
+
+    init {
+        viewModelScope.launch {
+            comments.collect { items ->
+                commentState.value = commentState.value.copy(items = items)
+            }
+        }
+        loadNextComment()
+    }
+
+    fun loadNextComment() {
+        if (commentState.value.endReached || commentState.value.isLoading || _uiState.value.reelId.isNullOrBlank()) return
+
+        commentState.value = commentState.value.copy(isLoading = true)
+
+        val isInitial = lastCommentDocument == null
+
+        commentState.value = commentState.value.copy(
+            isLoading = true,
+            isInitialLoading = isInitial
+        )
+
+        val newPageFlow = accountService.getCommentStream(
+            _uiState.value.reelId,
+            10,
+            lastCommentDocument
+        )
+            .onEach { page ->
+                if (page.isNotEmpty()) {
+                    lastCommentDocument = page.last().second
+                }
+                commentState.value = commentState.value.copy(
+                    isLoading = false,
+                    isInitialLoading = false,
+                    endReached = page.isEmpty()
+                )
+            }
+
+        _commentPageFlows.update { it + newPageFlow }
+    }
+
 
 
     fun setCommentId(reelId: String) {
@@ -247,17 +324,17 @@ class ReelsViewModel(
         }
 
         commentState.value = PaginationState()
-        commentPaginator.reset()
+      //  commentPaginator.reset()
         loadNextComment()
     }
     fun refreshReels() {
-        reelPaginator.reset()
+      //  reelPaginator.reset()
 
         reelState.value = PaginationState()
 
         _videoPlayer.stop()
 
-        loadNextReels()
+       // loadNextReels()
     }
 
     fun toggleMute() {
@@ -291,22 +368,10 @@ class ReelsViewModel(
 
 
 
-    fun loadNextComment() {
-        if (commentState.value.isLoading || commentState.value.endReached) return
-        viewModelScope.launch {
-            commentPaginator.loadNextItems()
-        }
-    }
-    fun loadNextReels() {
-        if (reelState.value.isLoading || reelState.value.endReached) return
-        viewModelScope.launch {
-            reelPaginator.loadNextItems()
-        }
-    }
+
 
     init {
         videoPlayer.addListener(playerListener)
-        loadNextReels()
     }
 
     fun togglePlayPause() {
@@ -315,21 +380,10 @@ class ReelsViewModel(
     }
 
     fun onLikeClick(reelId: String) {
-        val oldItems = reelState.value.items
-        val updatedItems = oldItems.map { reel ->
-            if (reel.reelId == reelId) {
-                val isLiked = reel.likedBy.contains(currentUserId)
-                reel.copy(
-                    likedBy = if (isLiked) reel.likedBy - currentUserId else reel.likedBy + currentUserId,
-                    likesCount = if (isLiked) reel.likesCount - 1 else reel.likesCount + 1
-                )
-            } else reel
-        }
-        reelState.value = reelState.value.copy(items = updatedItems)
-
         viewModelScope.launch {
-            if (accountService.toggleReelLike(reelId) is AuthResult.Error) {
-                reelState.value = reelState.value.copy(items = oldItems)
+            val result = accountService.toggleReelLike(reelId)
+            if (result is AuthResult.Error) {
+                _uiState.update { it.copy(error = result.message) }
             }
         }
     }
@@ -365,28 +419,7 @@ class ReelsViewModel(
         viewModelScope.launch {
             when (val result = accountService.addCommentReel(reelId, text, state.replyingToCommentId ?: "")) {
                 is AuthResult.Success -> {
-
-                    val profile = accountService.getUserProfile()
-
-                    withContext(Dispatchers.Main) {
-                        updateLocalReel(reelId) { it.copy(commentCount = it.commentCount + 1)}
-
-
-                        val newComment = Comment(
-                            commentId = "temp_$${System.currentTimeMillis()}",
-                            postId = reelId,
-                            userId = currentUserId,
-                            userName = profile.info.username,
-                            userProfilePic = profile.info.profileImageUri,
-                            text = text,
-                            timestamp = System.currentTimeMillis()
-                        )
-                        commentState.value = commentState.value.copy(
-                            items = listOf(newComment) + commentState.value.items
-                        )
-                        _uiState.update { it.copy(commentText = "", isCommenting = false) }
-                    }
-
+                    _uiState.update { it.copy(commentText = "", isCommenting = false) }
                 }
 
                 is AuthResult.Error -> {
@@ -407,27 +440,14 @@ class ReelsViewModel(
 
             when (val result = accountService.addCommentReel(reelId, finalText, parentCommentId)) {
                 is AuthResult.Success -> {
-                    val profile = accountService.getUserProfile()
 
                     withContext(Dispatchers.Main) {
-                        updateLocalReel(reelId) { it.copy(commentCount = it.commentCount + 1)}
 
-                        val newComment = Comment(
-                            commentId = "temp_${System.currentTimeMillis()}",
-                            postId = reelId,
-                            userId = currentUserId,
-                            userName = profile.info.username,
-                            userProfilePic = profile.info.profileImageUri,
-                            text = text,
-                            timestamp = System.currentTimeMillis()
-                        )
-                        commentState.value = commentState.value.copy(
-                            items = listOf(newComment) + commentState.value.items
-                        )
                         _uiState.update { it.copy(
                             userReply = "",
                             isCommenting = false,
                         )}
+
                     }
 
                 }
@@ -443,24 +463,10 @@ class ReelsViewModel(
     fun toggleCommentLike(commentId: String) {
         val userId = currentUserId
 
-        updateLocalComment(commentId) { reel ->
-            val isLiked = reel.likedBy.contains(userId)
-            reel.copy(
-                likedBy = if (isLiked) reel.likedBy - userId else reel.likedBy + userId,
-                likesCount = if (isLiked) (reel.likesCount - 1).coerceAtLeast(0) else reel.likesCount + 1
-            )
-        }
         viewModelScope.launch {
             val result = accountService.toggleCommentLike(commentId)
 
             if (result is AuthResult.Error) {
-                updateLocalComment(commentId) { reel ->
-                    val isLiked = reel.likedBy.contains(userId)
-                    reel.copy(
-                        likedBy = if (isLiked) reel.likedBy - userId else reel.likedBy + userId,
-                        likesCount = if (isLiked) (reel.likesCount - 1).coerceAtLeast(0) else reel.likesCount + 1
-                    )
-                }
                 _uiState.update { it.copy(error = result.message) }
             }
         }

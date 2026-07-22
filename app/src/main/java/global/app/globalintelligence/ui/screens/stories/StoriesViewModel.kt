@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.firestore.DocumentSnapshot
 import global.app.globalintelligence.data.repository.Repository
+import global.app.globalintelligence.model.Comment
 import global.app.globalintelligence.model.NewsArticle
 import global.app.globalintelligence.model.PreviousTranslation
 import global.app.globalintelligence.pagination.DefaultPaginator
@@ -17,9 +19,18 @@ import global.app.globalintelligence.service.ktorClient.ApiResult
 import global.app.globalintelligence.service.translation.AvailableLanguage
 import global.app.globalintelligence.service.translation.TranslationResult
 import global.app.globalintelligence.service.translation.TranslationService
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -62,7 +73,6 @@ class StoriesViewModel(
     var paginationState = mutableStateOf(PaginationState<NewsArticle>())
 
     private var currentTabIndex = 0
-
     private val newsPaginator = DefaultPaginator(
         initialKey = null as String?,
         onLoadUpdated = { isLoading, isInitial ->

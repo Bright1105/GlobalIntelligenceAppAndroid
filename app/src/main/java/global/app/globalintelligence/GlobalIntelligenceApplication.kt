@@ -12,18 +12,12 @@ import global.app.globalintelligence.data.DefaultAppContainer
 
 class GlobalIntelligenceApplication : Application() {
     lateinit var container: AppContainer
-
-    init {
-        System.setProperty("firebase.appcheck.debug.token", "77245C85-D043-4D7F-89B4-DAA71BC1AD28")
-
-    }
     override fun onCreate() {
-
         super.onCreate()
-        println("DEBUG_CHECK: BuildConfig.DEBUG is ${BuildConfig.DEBUG}")
-        Firebase.initialize(this)
 
-        MobileAds.initialize(this) {}
+        if (BuildConfig.DEBUG) {
+            System.setProperty("Token", "77245C85-D043-4D7F-89B4-DAA71BC1AD28")
+        }
 
         val factory = if (BuildConfig.DEBUG) {
             DebugAppCheckProviderFactory.getInstance()
@@ -31,10 +25,9 @@ class GlobalIntelligenceApplication : Application() {
             PlayIntegrityAppCheckProviderFactory.getInstance()
         }
 
+        Firebase.appCheck.installAppCheckProviderFactory(factory)
 
-        Firebase.appCheck.installAppCheckProviderFactory(
-            factory
-        )
-        container = DefaultAppContainer()
+        MobileAds.initialize(this) {}
+        container = DefaultAppContainer(this)
     }
 }

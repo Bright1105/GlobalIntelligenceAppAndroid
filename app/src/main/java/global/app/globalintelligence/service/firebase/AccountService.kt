@@ -50,13 +50,13 @@ interface AccountService {
     suspend fun getUserProfile(): UserProfile
 
     suspend fun createPost(post: Post, selectedImageUri: Uri?) : AuthResult
-    suspend fun getPostsPaginated(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Post, DocumentSnapshot>>>
+    fun getPostsStream(pageSize: Long, lastDocument: DocumentSnapshot?): Flow<List<Pair<Post, DocumentSnapshot>>>
 
-    suspend fun getUserPostsPaginated(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Post, DocumentSnapshot>>>
+    fun getUserPostsStream(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Flow<List<Pair<Post, DocumentSnapshot>>>
     suspend fun getUserProfileById(userId: String): UserProfile
     fun getUserPostById(postId: String): Flow<Post?>
 
-    suspend fun getUserReelsPaginated(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Reel, DocumentSnapshot>>>
+    fun getUserReelsStream(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Flow<List<Pair<Reel, DocumentSnapshot>>>
 
 
     suspend fun saveCategory(category: NewCategory)
@@ -69,7 +69,7 @@ interface AccountService {
     suspend fun toggleLike(postId: String): AuthResult
     suspend fun addComment(postId: String, text: String, parentCommentId: String): AuthResult
     suspend fun toggleCommentLike(commentId: String): AuthResult
-    suspend fun getCommentPaginated(postId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Comment, DocumentSnapshot>>>
+    fun getCommentStream(postId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Flow<List<Pair<Comment, DocumentSnapshot>>>
 
     suspend fun getLikedPosts(userId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Post, DocumentSnapshot>>>
 
@@ -85,13 +85,13 @@ interface AccountService {
 
     suspend fun searchFollowers(userId: String, isFollowerTab: Boolean, query: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<FollowerItem, DocumentSnapshot>>>
 
-    suspend fun getReelsPaginated(pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Reel, DocumentSnapshot>>>
+    fun getReelsStream(pageSize: Long, lastDocument: DocumentSnapshot?): Flow<List<Pair<Reel, DocumentSnapshot>>>
 
     suspend fun uploadReel(videoUri: Uri, thumbnail: Uri, caption: String): AuthResult
 
     suspend fun toggleReelLike(reelId: String): AuthResult
     suspend fun addCommentReel(reelId: String, text: String, parentCommentId: String): AuthResult
-    suspend fun getCommentReelPaginated(reelId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Result<List<Pair<Comment, DocumentSnapshot>>>
+    fun getCommentReelStream(reelId: String, pageSize: Long, lastDocument: DocumentSnapshot?): Flow<List<Pair<Comment, DocumentSnapshot>>>
 
     suspend fun getReelById(reelId: String): Reel?
 
@@ -102,7 +102,7 @@ interface AccountService {
 
     suspend fun sendNotification(notification: AppNotification)
 
-    suspend fun getNotificationsPaginated( pageSize: Long, lastDocument: DocumentSnapshot? ): Result<List<Pair<AppNotification, DocumentSnapshot>>>
+    fun getNotificationsStream( pageSize: Long, lastDocument: DocumentSnapshot? ): Flow<List<Pair<AppNotification, DocumentSnapshot>>>
 
     fun getUnreadNotificationCount(): Flow<Int>
 
@@ -295,26 +295,48 @@ class AccountServiceImpl(
         }
     }
 
-    override suspend fun getPostsPaginated(
+    private inline fun <reified T: Any> getStream(
+        collection: String,
+        pageSize: Long,
+        lastDocument: DocumentSnapshot?,
+        idName: String? = null,
+        idTarget: String? = null
+    ): Flow<List<Pair<T, DocumentSnapshot>>> {
+        var query: Query = firestore.collection(collection)
+
+        if (idName != null && idTarget != null) {
+            query = query.whereEqualTo(idName, idTarget)
+        }
+
+        query = query
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .limit(pageSize)
+
+
+
+        if (lastDocument != null) {
+            query = query.startAfter(lastDocument)
+        }
+
+        return query.snapshots().map { snapshots ->
+            snapshots.documents.mapNotNull { doc ->
+                doc.toObject(T::class.java)?.let { it to doc }
+            }
+        }
+    }
+
+    override fun getPostsStream(
         pageSize: Long,
         lastDocument: DocumentSnapshot?
-    ): Result<List<Pair<Post, DocumentSnapshot>>> {
+    ): Flow<List<Pair<Post, DocumentSnapshot>>> {
         return try {
-            var query = firestore.collection(POSTS)
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(pageSize)
-
-            if (lastDocument != null) {
-                query = query.startAfter(lastDocument)
-            }
-
-            val snapshot = query.get().await()
-            val results = snapshot.documents.mapNotNull { doc ->
-                doc.toObject(Post::class.java)?.let { it to doc }
-            }
-            Result.success(results)
+            getStream(
+                collection = POSTS,
+                pageSize = pageSize,
+                lastDocument = lastDocument
+            )
         } catch (e: Exception) {
-            Result.failure(e)
+            emptyFlow()
         }
     }
 
@@ -563,75 +585,59 @@ class AccountServiceImpl(
     }
 
 
-    override suspend fun getCommentPaginated(
+    override fun getCommentStream(
         postId: String,
         pageSize: Long,
         lastDocument: DocumentSnapshot?
-    ): Result<List<Pair<Comment, DocumentSnapshot>>> {
+    ): Flow<List<Pair<Comment, DocumentSnapshot>>> {
        return try {
-           var query = firestore.collection(COMMENTS).whereEqualTo("postId", postId)
-               .orderBy("timestamp", Query.Direction.DESCENDING)
-               .limit(pageSize)
-
-           if (lastDocument != null) {
-               query = query.startAfter(lastDocument)
-           }
-
-           val snapshot = query.get().await()
-           val results = snapshot.documents.mapNotNull { doc ->
-               doc.toObject(Comment::class.java)?.let { it to doc }
-           }
-           Result.success(results)
+           getStream(
+               collection = COMMENTS,
+               pageSize = pageSize,
+               lastDocument = lastDocument,
+               idName = "postId",
+               idTarget = postId
+           )
        } catch (e: Exception) {
-           Result.failure(e)
+           emptyFlow()
        }
     }
 
-    override suspend fun getUserPostsPaginated(
+
+
+    override fun getUserPostsStream(
         userId: String,
         pageSize: Long,
         lastDocument: DocumentSnapshot?
-    ): Result<List<Pair<Post, DocumentSnapshot>>> {
+    ): Flow<List<Pair<Post, DocumentSnapshot>>> {
         return try {
-            var query = firestore.collection(POSTS).whereEqualTo("userId", userId)
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(pageSize)
-
-            if (lastDocument != null) {
-                query = query.startAfter(lastDocument)
-            }
-
-            val snapshot = query.get().await()
-            val results = snapshot.documents.mapNotNull { doc ->
-                doc.toObject(Post::class.java)?.let { it to doc }
-            }
-            Result.success(results)
+            getStream(
+                collection = POSTS,
+                pageSize = pageSize,
+                lastDocument = lastDocument,
+                idName = "userId",
+                idTarget = userId
+            )
         } catch (e: Exception) {
-            Result.failure(e)
+            emptyFlow()
         }
     }
 
-    override suspend fun getUserReelsPaginated(
+    override fun getUserReelsStream(
         userId: String,
         pageSize: Long,
         lastDocument: DocumentSnapshot?
-    ): Result<List<Pair<Reel, DocumentSnapshot>>> {
+    ): Flow<List<Pair<Reel, DocumentSnapshot>>> {
         return try {
-            var query = firestore.collection(REELS).whereEqualTo("userId", userId)
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(pageSize)
-
-            if (lastDocument != null) {
-                query = query.startAfter(lastDocument)
-            }
-
-            val snapshot = query.get().await()
-            val results = snapshot.documents.mapNotNull { doc ->
-                doc.toObject(Reel::class.java)?.let { it to doc }
-            }
-            Result.success(results)
+            getStream(
+                collection = REELS,
+                pageSize = pageSize,
+                lastDocument = lastDocument,
+                idName = "userId",
+                idTarget = userId
+            )
         } catch (e: Exception) {
-            Result.failure(e)
+           emptyFlow()
         }
     }
 
@@ -855,21 +861,17 @@ class AccountServiceImpl(
     }
 
 
-    override suspend fun getReelsPaginated(
+    override fun getReelsStream(
         pageSize: Long,
         lastDocument: DocumentSnapshot?
-    ): Result<List<Pair<Reel, DocumentSnapshot>>> {
+    ): Flow<List<Pair<Reel, DocumentSnapshot>>> {
         return try {
-            var query = firestore.collection(REELS)
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(pageSize)
-
-            if (lastDocument != null) query = query.startAfter(lastDocument)
-
-            val snapshot = query.get().await()
-            val results = snapshot.documents.mapNotNull { it.toObject(Reel::class.java)?.let { reel -> reel to it } }
-            Result.success(results)
-        } catch (e: Exception) { Result.failure(e) }
+            getStream(
+                collection = REELS,
+                pageSize = pageSize,
+                lastDocument = lastDocument,
+            )
+        } catch (e: Exception) { emptyFlow() }
     }
 
     override suspend fun uploadReel(
@@ -1016,27 +1018,21 @@ class AccountServiceImpl(
         }
     }
 
-    override suspend fun getCommentReelPaginated(
+    override fun getCommentReelStream(
         reelId: String,
         pageSize: Long,
         lastDocument: DocumentSnapshot?
-    ): Result<List<Pair<Comment, DocumentSnapshot>>> {
+    ): Flow<List<Pair<Comment, DocumentSnapshot>>> {
         return try {
-            var query = firestore.collection(COMMENTS).whereEqualTo("postId", reelId)
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(pageSize)
-
-            if (lastDocument != null) {
-                query = query.startAfter(lastDocument)
-            }
-
-            val snapshot = query.get().await()
-            val results = snapshot.documents.mapNotNull { doc ->
-                doc.toObject(Comment::class.java)?.let { it to doc }
-            }
-            Result.success(results)
+            getStream(
+                collection = COMMENTS,
+                pageSize = pageSize,
+                lastDocument = lastDocument,
+                idName = "postId",
+                idTarget = reelId
+            )
         } catch (e: Exception) {
-            Result.failure(e)
+            emptyFlow()
         }
     }
 
@@ -1087,21 +1083,18 @@ class AccountServiceImpl(
             .set(notification.copy(id = ref.id))
     }
 
-    override suspend fun getNotificationsPaginated( pageSize: Long, lastDocument: DocumentSnapshot? ): Result<List<Pair<AppNotification, DocumentSnapshot>>> {
-        val userId = auth.currentUser?.uid ?: return Result.failure(Exception("Not logged in"))
+    override fun getNotificationsStream( pageSize: Long, lastDocument: DocumentSnapshot? ): Flow<List<Pair<AppNotification, DocumentSnapshot>>> {
+        val userId = auth.currentUser?.uid ?: return emptyFlow()
 
         return try {
-            var query = firestore.collection(NOTIFICATION)
-                .whereEqualTo("toUserId", userId)
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(pageSize)
-
-            if (lastDocument != null) query = query.startAfter(lastDocument)
-
-            val snapshot = query.get().await()
-            val results = snapshot.documents.mapNotNull { it.toObject(AppNotification::class.java)?.let { n -> n to it } }
-            Result.success(results)
-        } catch (e: Exception) { Result.failure(e) }
+            getStream(
+                collection = NOTIFICATION,
+                pageSize = pageSize,
+                lastDocument = lastDocument,
+                idName = "toUserId",
+                idTarget = userId
+            )
+        } catch (e: Exception) { emptyFlow() }
     }
 
 

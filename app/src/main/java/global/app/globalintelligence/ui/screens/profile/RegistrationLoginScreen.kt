@@ -68,6 +68,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import global.app.globalintelligence.AppViewModelProvider
+import global.app.globalintelligence.ui.screens.common.GlobalCrossfade
 import global.app.globalintelligence.ui.theme.AppDimens
 import global.app.globalintelligence.ui.theme.gradient
 import kotlinx.coroutines.launch
@@ -166,7 +167,7 @@ private fun RequirementItem(text: Int, isMet: Boolean) {
     }
 }
 
-val WEB_CLIENT_ID = "929089334231-3m0d9s99c9h4t31vebhph6oqe5r1ohhu.apps.googleusercontent.com"
+
 
 @Composable
 private fun GlobalCardTextField(
@@ -395,36 +396,10 @@ private fun GlobalCardTextField(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val googleOption = GetGoogleIdOption.Builder()
-                            .setFilterByAuthorizedAccounts(uiState.isSignInMode)
-                            .setAutoSelectEnabled(true)
-                            .setServerClientId(WEB_CLIENT_ID)
-                            .build()
-
-                        val request = GetCredentialRequest.Builder()
-                            .addCredentialOption(googleOption)
-                            .build()
-
-                        scope.launch {
-                            try {
-                                val result = credentialManager.getCredential(
-                                    request = request,
-                                    context = context
-                                )
-                                val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(result.credential.data)
-
-                                viewModel.onGoogleSignInResult(
-                                    idToken = googleIdTokenCredential.idToken,
-                                    navigateToHome = navigateToHome
-                                )
-                            } catch (e: GetCredentialException) {
-                                Log.e("Auth", "Google Sign In Canceled of Failed: ${e.message}")
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "An error occurred", Toast.LENGTH_LONG).show()
-                            }
-                        }
+                        viewModel.signInWithGoogle(context, navigateToHome)
                     },
                     modifier = Modifier.weight(1f),
+                    enabled = !uiState.googleSignLoading,
                     shape = MaterialTheme.shapes.small,
                     border = BorderStroke(AppDimens.borderThin, Color.Black),
                     colors = ButtonDefaults.textButtonColors(containerColor = Color.White)
@@ -432,11 +407,19 @@ private fun GlobalCardTextField(
                     Row(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(R.drawable.google),
-                            contentDescription = stringResource(R.string.google),
-                            modifier = Modifier.size(AppDimens.iconMedium)
-                        )
+                        GlobalCrossfade(uiState.googleSignLoading) {
+                            if (it) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Blue, strokeWidth = 2.dp)
+
+                            } else {
+                                Image(
+                                    painter = painterResource(R.drawable.google),
+                                    contentDescription = stringResource(R.string.google),
+                                    modifier = Modifier.size(AppDimens.iconMedium)
+                                )
+                            }
+                        }
+
                         Spacer(Modifier.width(AppDimens.paddingSmall))
                         Text(
                             text = stringResource(R.string.google),
@@ -444,16 +427,12 @@ private fun GlobalCardTextField(
                             color = Color.Black,
                             fontWeight = FontWeight.Bold,
                         )
-                        if (uiState.googleSignLoading) {
-                            Spacer(Modifier.width(AppDimens.paddingSmall))
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Blue, strokeWidth = 2.dp)
-                        }
                     }
 
                 }
 
                 OutlinedButton(
-                    onClick = {},
+                    onClick = { },
                     modifier = Modifier.weight(1f),
                     shape = MaterialTheme.shapes.small,
                     border = BorderStroke(AppDimens.borderThin, Color.Black),

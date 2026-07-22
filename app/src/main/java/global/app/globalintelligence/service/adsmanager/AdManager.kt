@@ -8,61 +8,62 @@ import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 private const val TEST_ID = "ca-app-pub-3940256099942544/5224354917"
 
 data class AdsState(
-    val rewardedAd: RewardedAd? = null
+    val rewardedAd: RewardedAd? = null,
+    val isAdLoading: Boolean = false
 )
 
-object AdManager {
+class AdManager(
+    private val context: Context
+) {
 
+    private var _uiState = MutableStateFlow(AdsState())
+    val adsUiState = _uiState.asStateFlow()
 
-    private var rewardedAd: RewardedAd? = null
-    private var isAdLoading = false
+    fun loadRewardedAd() {
+        if (_uiState.value.rewardedAd != null || _uiState.value.isAdLoading) return
 
-    fun isAdLoaded(): Boolean = rewardedAd != null
-
-    fun loadRewardedAd(context: Context) {
-        if (rewardedAd != null || isAdLoading) return
-
-        isAdLoading = true
+        _uiState.update { it.copy(isAdLoading = true) }
         val adRequest = AdRequest.Builder().build()
 
         RewardedAd.load(context, TEST_ID, adRequest, object : RewardedAdLoadCallback() {
             override fun onAdLoaded(ad: RewardedAd) {
-                rewardedAd = ad
-                isAdLoading = false
+                _uiState.update { it.copy(rewardedAd = ad, isAdLoading = false) }
 
-                rewardedAd?.fullScreenContentCallback = object : FullScreenContentCallback() {
+                ad.fullScreenContentCallback = object : FullScreenContentCallback() {
 
                     override fun onAdDismissedFullScreenContent() {
-                        rewardedAd = null
-                        loadRewardedAd(context)
+                        _uiState.update { it.copy(rewardedAd = null) }
+                        loadRewardedAd()
                     }
 
                     override fun onAdFailedToShowFullScreenContent(p0: AdError) {
-                        rewardedAd = null
+                        _uiState.update { it.copy(rewardedAd = null) }
                     }
                 }
 
             }
 
             override fun onAdFailedToLoad(p0: LoadAdError) {
-                rewardedAd = null
-                isAdLoading = false
+                _uiState.update { it.copy(rewardedAd = null, isAdLoading = false) }
             }
         })
     }
 
     fun showRewardedAd(activity: Activity, onRewardEarned: (Int) -> Unit, onAdNoReady: () -> Unit) {
-        rewardedAd?.let { ad ->
+        _uiState.value.rewardedAd?.let { ad ->
             ad.show(activity) { rewardItem ->
                 onRewardEarned(rewardItem.amount)
             }
         } ?: run {
             onAdNoReady()
-            loadRewardedAd(activity)
+            loadRewardedAd()
         }
     }
 }

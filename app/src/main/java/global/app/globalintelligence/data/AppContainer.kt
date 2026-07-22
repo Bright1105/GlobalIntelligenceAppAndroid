@@ -1,5 +1,6 @@
 package global.app.globalintelligence.data
 
+import android.content.Context
 import com.google.firebase.Firebase
 import com.google.firebase.ai.FirebaseAI
 import com.google.firebase.ai.ai
@@ -13,6 +14,7 @@ import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.storage
 import global.app.globalintelligence.data.repository.Repository
 import global.app.globalintelligence.data.repository.RepositoryImpl
+import global.app.globalintelligence.service.adsmanager.AdManager
 import global.app.globalintelligence.service.firebase.AccountService
 import global.app.globalintelligence.service.firebase.AccountServiceImpl
 import global.app.globalintelligence.service.generate.GenerateService
@@ -30,10 +32,15 @@ interface AppContainer {
     val translationService: TranslationService
 
     val generateService: GenerateService
+
+    val adManager: AdManager
 }
 
-class  DefaultAppContainer : AppContainer {
+class  DefaultAppContainer(context: Context) : AppContainer {
 
+    override val adManager: AdManager by lazy {
+        AdManager(context)
+    }
     private val auth: FirebaseAuth by lazy {
         Firebase.auth
     }

@@ -123,7 +123,7 @@ fun ReelsScreen(
 
     LaunchedEffect(pagerState.currentPage) {
         if (pagerState.currentPage >= state.items.size - 2) {
-            viewModel.loadNextReels()
+            viewModel.loadNextReel()
         }
     }
 
